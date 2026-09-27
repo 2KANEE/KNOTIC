@@ -1,0 +1,109 @@
+/* Knotic · Firebase 어댑터
+ * 앱이 쓰던 claude.use('db' | 'user' | 'downloads')를 Firebase(Auth + Firestore)로 대신해 줍니다.
+ * index.html 본문은 거의 그대로 두고, 이 파일이 저장소·로그인만 바꿔 끼웁니다. */
+(function () {
+  'use strict';
+  firebase.initializeApp(window.FIREBASE_CONFIG);
+  const auth = firebase.auth();
+  const fs = firebase.firestore();
+
+  const PAL = ['#5B8C85', '#6B7FB8', '#B0813F', '#A5566B', '#7A9457', '#7B6BA6', '#4C8FA8', '#B5675A'];
+  const colorOf = id => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PAL[h % PAL.length]; };
+
+  /* Firestore 오류 코드를 앱이 알아듣는 코드로 변환 */
+  const CODES = { 'not-found': 'invalid_argument', 'resource-exhausted': 'quota_exceeded' };
+  const fix = e => { const err = new Error(e.message); err.code = CODES[e.code] || e.code; throw err; };
+
+  /* rlog는 items 안쪽만 병합해야 해서 점(.) 경로로 펼쳐 업데이트 */
+  function flat(path, d) {
+    if (!path.startsWith('rlog/') || !d.items || typeof d.items !== 'object') return d;
+    const out = {};
+    for (const [k, v] of Object.entries(d)) {
+      if (k === 'items') for (const [r, x] of Object.entries(v)) out['items.' + r] = x;
+      else out[k] = v;
+    }
+    return out;
+  }
+  const wrapDoc = p => {
+    const r = fs.doc(p);
+    return {
+      set: d => r.set(d).catch(fix),
+      update: d => r.update(flat(p, d)).catch(fix),
+      delete: () => r.delete().catch(fix),
+      onSnapshot: (a, b) => r.onSnapshot(a, b)
+    };
+  };
+  const db = { collection: n => fs.collection(n), doc: wrapDoc };
+
+  /* 로그인 화면 (Google) */
+  const authReady = new Promise(res => { const un = auth.onAuthStateChanged(u => { un(); res(u); }); });
+  function loginScreen() {
+    return new Promise(res => {
+      const o = document.createElement('div');
+      o.style.cssText = 'position:fixed;inset:0;z-index:400;display:grid;place-items:center;padding:1.2rem;background:color-mix(in srgb,var(--bg,#E5ECEE) 72%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)';
+      o.innerHTML = '<div class="gate-card"><img class="gate-logo" src="icon-192.png" alt="" width="72" height="72"><h2>Knotic</h2><p>업무를 단단히 묶어, 알아차리다.<br>Google 계정으로 로그인해 주세요.</p><div class="btns"><button class="btn pri" type="button">Google로 로그인</button></div><p class="lnk" role="alert"></p></div>';
+      document.body.appendChild(o);
+      const msg = o.querySelector('.lnk');
+      o.querySelector('button').onclick = async () => {
+        msg.textContent = '';
+        const prov = new firebase.auth.GoogleAuthProvider();
+        try { await auth.signInWithPopup(prov); }
+        catch (e) {
+          if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') auth.signInWithRedirect(prov);
+          else if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') msg.textContent = '로그인하지 못했어요. 다시 시도해 주세요. (' + e.code + ')';
+        }
+      };
+      const un = auth.onAuthStateChanged(u => { if (u) { un(); o.remove(); res(u); } });
+    });
+  }
+
+  /* 사용자/프로필 */
+  const cache = new Map();
+  const fresh = (e, ttl) => e && Date.now() - e.t < ttl;
+  const user = {
+    async me() {
+      let u = await authReady;
+      if (!u) u = await loginScreen();
+      const name = u.displayName || (u.email || '').split('@')[0] || '나';
+      fs.doc('users/' + u.uid).set({ name, color: colorOf(u.uid) }, { merge: true }).catch(() => {});
+      return { id: u.uid, name };
+    },
+    async can() { return true; }, // 실제 권한은 firestore.rules가 결정해요
+    async profiles(ids) {
+      const out = {};
+      await Promise.all(ids.map(async id => {
+        let e = cache.get(id);
+        if (!fresh(e, e && e.v ? 300000 : 30000)) {
+          try { const s = await fs.doc('users/' + id).get(); e = { v: s.exists ? s.data() : null, t: Date.now() }; cache.set(id, e); }
+          catch (_) { e = { v: null, t: Date.now() }; cache.set(id, e); }
+        }
+        if (e && e.v) out[id] = e.v;
+      }));
+      return out;
+    },
+    async search(q) {
+      let e = cache.get('*all');
+      if (!fresh(e, 30000)) {
+        const s = await fs.collection('users').get();
+        e = { v: s.docs.map(d => ({ id: d.id, name: d.data().name || '팀원', color: d.data().color || colorOf(d.id) })), t: Date.now() };
+        cache.set('*all', e);
+      }
+      const k = String(q || '').trim().toLowerCase();
+      return e.v.filter(h => !k || h.name.toLowerCase().includes(k));
+    }
+  };
+
+  /* CSV 내보내기 */
+  const downloads = {
+    async save({ filename, data }) {
+      const b = new Blob([data], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b); a.download = filename;
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
+  };
+
+  window.madiLogout = () => auth.signOut().then(() => location.reload());
+  window.claude = { use: async n => ({ db, user, downloads }[n] || null) };
+})();
