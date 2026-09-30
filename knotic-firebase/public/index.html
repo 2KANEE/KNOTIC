@@ -589,6 +589,8 @@ body.tab-other .top{grid-template-columns:minmax(0,1fr) auto;grid-template-areas
 .nrow.unread::after{content:"";width:.6rem;height:.6rem;border-radius:50%;background:var(--accent);flex:none;margin-top:.55rem}
 
 @media (max-width:900px){
+  /* 모바일 상단 헤더: sticky + backdrop-filter 조합은 iOS에서 글씨가 뿌옇게 렌더링되고 스크롤되는 카드가 비쳐 보여서, 필터를 끄고 거의 불투명한 배경으로 고정 */
+  .top{-webkit-backdrop-filter:none;backdrop-filter:none;background-color:var(--surface);background-image:var(--glass-strong);-webkit-font-smoothing:antialiased}
   .top{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"menu ttl nav" "search search bell"}
   body.tab-other .top{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"menu ttl bell"}
   .main{padding-bottom:7.5rem}
@@ -840,7 +842,7 @@ function dbFail(e){
   else if(e&&e.code==='invalid_argument')toast('저장하지 못했어요. 이미 삭제되었거나 수정 권한이 없어요');
   else toast('저장하지 못했어요. 잠시 후 다시 시도해 주세요');
 }
-function write(col,id,op,data){
+function write(col,id,op,data,quiet){
   if(!S.canWrite){toast('읽기 전용 상태라 수정할 수 없어요');return Promise.resolve()}
   if(S.mode==='local'){
     if(col==='meta'){S.meta=op==='delete'?{}:mergeDeep(S.meta,data)}
@@ -852,11 +854,11 @@ function write(col,id,op,data){
   const ref=col==='meta'?DB.doc('meta/workspace'):DB.doc(`${col}/${id}`);
   SV.pending++;paintSave();
   return enqueue(col+'/'+id,()=>op==='set'?ref.set(data):op==='update'?ref.update(data):ref.delete())
-    .then(()=>{SV.err=false;SV.last=Date.now()})
-    .catch(e=>{SV.err=true;dbFail(e)})
+    .then(()=>{SV.err=false;SV.last=Date.now();return true})
+    .catch(e=>{SV.err=true;if(quiet)console.error(e);else dbFail(e);return false})
     .finally(()=>{SV.pending--;paintSave()});
 }
-const dbSet=(c,i,d)=>write(c,i,'set',clone(d));
+const dbSet=(c,i,d,q)=>write(c,i,'set',clone(d),q);
 const dbUpd=(c,i,d)=>write(c,i,'update',clone(d));
 const dbDel=(c,i)=>write(c,i,'delete');
 
@@ -930,6 +932,7 @@ function memberIds(){
 
 /* ================= 카테고리 ================= */
 const byOrder=(a,b)=>(a.order||0)-(b.order||0);
+const uncatOrder=()=>{const v=S.meta&&S.meta.uncatOrder;return typeof v==='number'&&isFinite(v)?v:Number.MAX_SAFE_INTEGER};
 const catList=()=>Object.entries(S.cats).map(([id,c])=>({id,...c}));
 const topCats=()=>catList().filter(c=>!c.parentId||!S.cats[c.parentId]).sort(byOrder);
 const subCats=pid=>catList().filter(c=>c.parentId===pid).sort(byOrder);
@@ -1067,8 +1070,10 @@ function paintSide(){
   const cnt=id=>base.filter(it=>catMatches(it.cat,id)).length;
   const nav=(v,label,icn,n,cls='')=>`<button data-act="view" data-v="${v}" aria-current="${S.tab==='home'&&S.view===v&&!S.f.q.trim()}">${ic(icn)}<span>${label}</span>${n?`<span class="n hot ${cls}">${n}</span>`:''}</button>`;
   const ct=(id,name,color,n,sub)=>`<button class="ct ${sub?'sub':''}" data-act="fc" data-v="${id}" aria-pressed="${S.f.cat===id}">${color?`<i class="dot" style="background:${esc(color)}"></i>`:''}<span class="cnm">${esc(name)}</span>${n?`<span class="n">${n}</span>`:''}</button>`;
-  let tree='';
-  topCats().forEach(c=>{tree+=ct(c.id,c.name,catColor(c.id),cnt(c.id),false);subCats(c.id).forEach(s=>{tree+=ct(s.id,s.name,catColor(s.id),cnt(s.id),true)})});
+  let tree='',placed=false;
+  const uncatBtn=()=>ct('none','미분류',null,S.ready?base.filter(it=>!it.cat||!S.cats[it.cat]).length:0,false);
+  topCats().forEach(c=>{if(!placed&&uncatOrder()<(c.order||0)){tree+=uncatBtn();placed=true}tree+=ct(c.id,c.name,catColor(c.id),cnt(c.id),false);subCats(c.id).forEach(s=>{tree+=ct(s.id,s.name,catColor(s.id),cnt(s.id),true)})});
+  if(!placed)tree+=uncatBtn();
   const mem=memberIds();
   const mw=who(S.me.id);
   $('#side').innerHTML=`
@@ -1088,7 +1093,6 @@ function paintSide(){
     <div class="sec-h"><span>카테고리</span><button data-act="cats" data-write>관리</button></div>
     ${ct('all','전체',null,0,false)}
     ${tree}
-    ${ct('none','미분류',null,S.ready?base.filter(it=>!it.cat||!S.cats[it.cat]).length:0,false)}
   </div>
   <div class="sfoot">
     <button class="mecard" data-act="mypage" aria-label="마이페이지 열기">${av(S.me.id,'lg')}<div><div class="mn">${esc(mw.name)}</div><div class="ms">${esc(pcLine(mw)||'마이페이지 · 프로필 설정')}</div></div></button>
@@ -1199,19 +1203,19 @@ function catTree(items){
     const subs=subCats(c.id);
     if(f!=='all'&&f!==c.id&&!subs.some(x=>x.id===f))return;
     const kids=subs.filter(x=>f==='all'||f===c.id||f===x.id).map(x=>({tree:true,key:x.id,label:x.name,color:catColor(x.id),items:by[x.id]||[],children:[],sub:true}));
-    nodes.push({tree:true,key:c.id,label:c.name,color:catColor(c.id),items:by[c.id]||[],children:kids});
+    nodes.push({tree:true,key:c.id,label:c.name,color:catColor(c.id),items:by[c.id]||[],children:kids,o:c.order||0});
   });
-  if(by._&&by._.length)nodes.push({tree:true,key:'_',label:'미분류',color:null,items:by._,children:[],fixed:true});
-  return nodes;
+  if(by._&&by._.length)nodes.push({tree:true,key:'_',label:'미분류',color:null,items:by._,children:[],fixed:true,o:uncatOrder()});
+  return nodes.sort((a,b)=>a.o===b.o?0:(a.o<b.o?-1:1));
 }
 function catSectionHtml(g){
   const collapsed=S.collapsed.has(g.key);
   const all=g.items.concat(...g.children.map(c=>c.items));
   const left=all.filter(i=>!i.fin).length;
-  const tail=S.editing?(g.fixed?'':`<button class="grip" data-drag="grp" aria-label="${esc(g.label)} 순서 바꾸기">${ic('grip')}</button>`):`<button class="gadd" data-act="gadd" data-v="${g.fixed?'':esc(g.key)}" data-write aria-label="${esc(g.label)}에 업무 추가">${ic('plus')}</button>`;
+  const tail=S.editing?`<button class="grip" data-drag="grp" aria-label="${esc(g.label)} 순서 바꾸기">${ic('grip')}</button>`:`<button class="gadd" data-act="gadd" data-v="${g.fixed?'':esc(g.key)}" data-write aria-label="${esc(g.label)}에 업무 추가">${ic('plus')}</button>`;
   const head=`<div class="ghp ${g.sub?'sub':''}"><button class="ghtog" data-act="gtoggle" data-v="${esc(g.key)}" aria-expanded="${!collapsed}">${ic(collapsed?'chevR':'chevD')}${g.color?`<i class="dot" style="background:${esc(g.color)}"></i>`:''}<span class="gname">${esc(g.label)}</span><span class="gn">${left}/${all.length}</span></button>${tail}</div>`;
   const body=collapsed?'':((g.items.length?listHtml(g.items,{hideCat:true}):'')+g.children.map(catSectionHtml).join(''));
-  return `<section class="grp ${g.sub?'sub':''}" data-gk="${esc(g.key)}"${g.fixed?' data-fixed="1"':''}>${head}${body}</section>`;
+  return `<section class="grp ${g.sub?'sub':''}" data-gk="${esc(g.key)}">${head}${body}</section>`;
 }
 function treeHtml(groups){
   if(groups.length===1&&groups[0].key==='_')return `<section class="grp">${listHtml(groups[0].items,{hideCat:true})}</section>`;
@@ -1856,8 +1860,9 @@ function openMembers(){
     invite:async()=>{
       const inp=$('#iv-email',L.el),em=(inp.value||'').trim().toLowerCase();
       if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)){toast('올바른 이메일 주소를 입력해 주세요');return}
-      try{await dbSet('invites',em,{invitedBy:S.me.id||null,invitedAt:Date.now()});inp.value='';toast(`${em} 님을 초대 목록에 추가했어요`)}
-      catch(e){toast('초대에 실패했어요. Firestore 규칙이 아직 설정되지 않았을 수 있어요')}
+      const ok=await dbSet('invites',em,{invitedBy:S.me.id||null,invitedAt:Date.now()},true);
+      if(ok){inp.value='';toast(`${em} 님을 초대 목록에 추가했어요. 메일은 가지 않으니 접속 링크를 직접 전달해 주세요`)}
+      else if(S.canWrite)toast('초대 목록에 저장하지 못했어요. Firestore 보안 규칙에 초대(invites) 허용이 필요해요')
     },
     uninvite:async b=>{if(await askConfirm({title:'초대 취소',msg:`${b.dataset.id} 초대를 취소할까요?`,ok:'취소'}))dbDel('invites',b.dataset.id)},
     copylink:async()=>{
@@ -2169,7 +2174,7 @@ function setupDrawer(){
 /* ================= 순서 편집(끌어서 정렬) ================= */
 function sibsOf(kind,item){
   const c=item.parentElement;
-  return {c,sibs:[...c.querySelectorAll(kind==='row'?':scope > .row:not(.done):not(.skip)':':scope > .grp:not([data-fixed])')]};
+  return {c,sibs:[...c.querySelectorAll(kind==='row'?':scope > .row:not(.done):not(.skip)':':scope > .grp')]};
 }
 function commitOrder(kind,order){
   if(kind==='row'){
@@ -2179,7 +2184,9 @@ function commitOrder(kind,order){
     });
     S.f.sort='manual';
   }else{
-    order.forEach((el,i)=>{const id=el.dataset.gk,o=(i+1)*10;if(S.cats[id]&&S.cats[id].order!==o)dbUpd('cats',id,{order:o})});
+    order.forEach((el,i)=>{const id=el.dataset.gk,o=(i+1)*10;
+      if(id==='_'){if(S.meta.uncatOrder!==o)write('meta','workspace','set',{...S.meta,uncatOrder:o})}
+      else if(S.cats[id]&&S.cats[id].order!==o)dbUpd('cats',id,{order:o})});
   }
   toast('순서를 저장했어요');schedule();
 }
@@ -2336,7 +2343,7 @@ const ACT={
   gooverdue(){goto('overdue')},
   seedcats(){seedCats();toast('추천 카테고리를 만들었어요')},
   sample(){sampleData()},
-  async wsname(){const n=await askText({title:'팀 이름',label:'사이드바에 표시할 이름',value:S.meta.name||'',ok:'저장'});if(n)write('meta','workspace','set',{name:n})}
+  async wsname(){const n=await askText({title:'팀 이름',label:'사이드바에 표시할 이름',value:S.meta.name||'',ok:'저장'});if(n)write('meta','workspace','set',{...S.meta,name:n})}
 };
 document.addEventListener('click',e=>{
   const a=e.target.closest('[data-act]');if(!a)return;
