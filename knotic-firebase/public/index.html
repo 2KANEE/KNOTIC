@@ -967,7 +967,9 @@ function routineItem(r,id,d,tpl){
 function itemsOn(d){
   const out=[];
   for(const [id,t] of Object.entries(S.tasks)){
-    if((t.date<=d&&d<=endOf(t))||(t.done&&t.doneDate===d))out.push(taskItem(t,id));
+    /* 완료한 날(doneDate)에도 보여주되, 이미 기한이 지난(밀린) 업무는 오늘로 끌어오지 않고 원래 날짜에만 완료로 남긴다.
+       오늘로 미루기를 하면 날짜·마감이 오늘 이후로 바뀌므로 그 뒤 완료하면 오늘에 그대로 표시된다. */
+    if((t.date<=d&&d<=endOf(t))||(t.done&&t.doneDate===d&&endOf(t)>=d))out.push(taskItem(t,id));
   }
   for(const [id,r] of Object.entries(S.routines)){
     if(r.active!==false&&(r.days||[]).includes(dow(d))&&(!r.start||r.start<=d))out.push(routineItem(r,id,d));
