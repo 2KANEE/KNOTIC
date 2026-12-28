@@ -6,6 +6,8 @@
   firebase.initializeApp(window.FIREBASE_CONFIG);
   const auth = firebase.auth();
   const fs = firebase.firestore();
+  /* 오프라인에서 바꾼 내용을 기기에 보관했다가, 앱을 껐다 켜도 연결되면 서버로 보냅니다 */
+  fs.enablePersistence({ synchronizeTabs: true }).catch(e => console.warn('오프라인 저장을 켜지 못했어요', e.code));
 
   const PAL = ['#5B8C85', '#6B7FB8', '#B0813F', '#A5566B', '#7A9457', '#7B6BA6', '#4C8FA8', '#B5675A'];
   const colorOf = id => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PAL[h % PAL.length]; };
@@ -69,6 +71,23 @@
       return { id: u.uid, name };
     },
     async can() { return true; }, // 실제 권한은 firestore.rules가 결정해요
+    /* 내 권한이 바뀔 때마다 알려줌: 'admin' | 'leader' | 'member' | 'none'(초대 안 됨) | null(확인 못 함) */
+    watchRole(cb) {
+      const email = ((auth.currentUser && auth.currentUser.email) || '').toLowerCase();
+      if (!email) return cb(null);
+      fs.doc('admins/' + email).get().then(a => a.exists, () => false).then(isAdmin => {
+        if (isAdmin) return cb('admin');
+        fs.doc('invites/' + email).onSnapshot({ includeMetadataChanges: true }, s => {
+          if (s.exists) cb(s.data().role === 'leader' ? 'leader' : 'member');
+          else if (!s.metadata.fromCache) {
+            /* 내 기기의 삭제 시도가 아니라 서버가 확정한 해제인지 다시 확인 */
+            fs.waitForPendingWrites()
+              .then(() => fs.doc('invites/' + email).get({ source: 'server' }))
+              .then(x => { if (!x.exists) cb('none'); }, () => {});
+          }
+        }, () => cb(null));
+      });
+    },
     async profiles(ids) {
       const out = {};
       await Promise.all(ids.map(async id => {
@@ -104,6 +123,23 @@
     }
   };
 
-  window.madiLogout = () => auth.signOut().then(() => location.reload());
+  /* 이 기기에 남은 데이터 지우기 (로그아웃·접속 해제) */
+  const wipe = async () => {
+    try { await fs.terminate(); await fs.clearPersistence(); } catch (e) { console.warn(e.code); }
+  };
+  window.madiWipe = wipe;
+  window.madiLogout = async () => {
+    let sent = true;
+    try {
+      sent = await Promise.race([
+        fs.waitForPendingWrites().then(() => true),
+        new Promise(r => setTimeout(() => r(false), 3000))
+      ]);
+    } catch (_) { /* 접속이 해제돼 이미 닫힌 상태 */ }
+    if (!sent && !window.confirm('아직 서버에 저장되지 않은 변경이 있어요. 로그아웃하면 사라져요. 계속할까요?')) return;
+    await wipe();
+    await auth.signOut();
+    location.reload();
+  };
   window.claude = { use: async n => ({ db, user, downloads }[n] || null) };
 })();

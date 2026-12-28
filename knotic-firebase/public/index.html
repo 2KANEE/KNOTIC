@@ -122,7 +122,7 @@ h1,h2,h3,p{margin:0}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:10px}
 .ic{width:1.05em;height:1.05em;flex:none;vertical-align:-.15em}
 .muted{color:var(--ink3)}
-input[type=text],input[type=search],input[type=date],input[type=time],select,textarea{background:var(--field);border:1px solid var(--line2);border-radius:14px;padding:.5rem .85rem;min-height:2.7rem;width:100%;color:var(--ink);box-shadow:inset 0 1px 3px rgba(30,55,58,.10)}
+input[type=text],input[type=email],input[type=search],input[type=date],input[type=time],select,textarea{background:var(--field);border:1px solid var(--line2);border-radius:14px;padding:.5rem .85rem;min-height:2.7rem;width:100%;color:var(--ink);box-shadow:inset 0 1px 3px rgba(30,55,58,.10)}
 input[type=date],input[type=time]{width:auto;min-width:0;flex:1}
 textarea{resize:vertical;line-height:1.5;border-radius:16px}
 select{width:auto;max-width:100%;padding-right:.5rem}
@@ -772,7 +772,7 @@ const DEF_PREFS={skin:'auto',scale:1,font:'plex',accent:'lagoon',accentCustom:'#
 const S={
   ready:false,mode:'local',canWrite:true,me:{id:'local_me',name:'나'},
   tasks:{},routines:{},rlog:{},cats:{},members:{},people:{},meta:{},profiles:{},invites:{},
-  date:todayStr(),view:'day',tab:'home',editing:false,filterOpen:false,notifs:{},seen:null,collapsed:new Set(LS.get('worktodo.collapsed',[])),
+  role:null,date:todayStr(),view:'day',tab:'home',editing:false,filterOpen:false,notifs:{},seen:null,collapsed:new Set(LS.get('worktodo.collapsed',[])),
   f:{assignee:'all',cat:'all',prio:'all',q:'',hideDone:false,group:'cat',sort:'priority'},rowOpen:new Set(),monthOpen:false,monthView:null,
   prefs:Object.assign({},DEF_PREFS,LS.get('worktodo.prefs',{}))
 };
@@ -823,7 +823,6 @@ function mergeDeep(a,b){
   if(!a||typeof a!=='object'||Array.isArray(a)||!b||typeof b!=='object'||Array.isArray(b))return b;
   const o={...a};for(const k of Object.keys(b))o[k]=mergeDeep(a[k],b[k]);return o;
 }
-const queues={};
 const SV={pending:0,err:false,last:0};
 function paintSave(){
   const el=$('#savest');if(!el)return;
@@ -831,11 +830,11 @@ function paintSave(){
   if(S.mode==='local'){cls+=' local';t='이 기기에 저장'}
   else if(!S.ready){t=''}
   else if(SV.err){cls+=' err';t='저장 실패'}
-  else if(SV.pending>0){cls+=' busy';t='저장 중…'}
+  else if(SV.pending>0){cls+=' busy';t=navigator.onLine===false?'오프라인 · 연결되면 저장':'저장 중…'}
   else t='저장됨';
   el.className=cls;el.textContent=t;el.hidden=!t;
 }
-function enqueue(key,fn){const p=(queues[key]||Promise.resolve()).catch(()=>{}).then(fn);queues[key]=p;return p}
+addEventListener('online',paintSave);addEventListener('offline',paintSave);
 function dbFail(e){
   console.error(e);
   if(e&&e.code==='quota_exceeded')toast('저장 공간이 가득 찼어요. 오래된 완료 업무를 삭제해 주세요');
@@ -853,7 +852,7 @@ function write(col,id,op,data,quiet){
   }
   const ref=col==='meta'?DB.doc('meta/workspace'):DB.doc(`${col}/${id}`);
   SV.pending++;paintSave();
-  return enqueue(col+'/'+id,()=>op==='set'?ref.set(data):op==='update'?ref.update(data):ref.delete())
+  return new Promise(res=>res(op==='set'?ref.set(data):op==='update'?ref.update(data):ref.delete()))
     .then(()=>{SV.err=false;SV.last=Date.now();return true})
     .catch(e=>{SV.err=true;if(quiet)console.error(e);else dbFail(e);return false})
     .finally(()=>{SV.pending--;paintSave()});
@@ -868,7 +867,7 @@ function subscribeAll(){
     DB.collection(col).onSnapshot(snap=>{
       const m={};snap.docs.forEach(d=>{m[d.id]=d.data()});
       S[col]=m;got[col]=true;onData();
-    },fail);
+    },e=>{if(col==='tasks'&&e&&e.code==='permission-denied')denied();else fail(e)});
   });
   DB.doc('meta/workspace').onSnapshot(s=>{S.meta=s.exists?s.data():{};got.meta=true;onData()},fail);
   DB.collection('notifs').where('to','==',S.me.id).limit(200).onSnapshot(snap=>{
@@ -888,7 +887,21 @@ function subscribeAll(){
       applyPrefs();schedule();
     }
   },()=>{});
-  DB.collection('invites').onSnapshot(snap=>{const m={};snap.docs.forEach(d=>{m[d.id]=d.data()});S.invites=m;schedule()},()=>{});
+}
+/* 초대되지 않았거나 초대가 해제된 계정: 화면의 데이터를 비우고 안내 */
+function denied(){
+  [...KEYS,'meta','notifs','invites'].forEach(k=>{S[k]={}});
+  S.ready=false;layers.slice().forEach(l=>closeLayer(l));schedule();showGate('denied');
+}
+/* 권한이 바뀌면 화면에 바로 반영. 초대 목록은 관리자·팀장만 읽을 수 있어요 */
+let offInvites=null;
+function onRole(r){
+  const was=S.role;S.role=r;
+  if(r==='none'&&(was==='member'||was==='leader')){denied();if(window.madiWipe)window.madiWipe();return}
+  const manager=r==='admin'||r==='leader';
+  if(manager&&!offInvites)offInvites=DB.collection('invites').onSnapshot(snap=>{const m={};snap.docs.forEach(d=>{m[d.id]=d.data()});S.invites=m;schedule()},()=>{});
+  else if(!manager&&offInvites){offInvites();offInvites=null;S.invites={}}
+  schedule();
 }
 let memberTried=false;
 function onData(){
@@ -1834,16 +1847,27 @@ function openMembers(){
     $('#ml',L.el).innerHTML=ids.map(id=>{const w=who(id);return `<div class="mrow"><button class="grow" data-m="prof" data-id="${esc(id)}">${av(id,'lg')}<span><span>${esc(w.name)}${id===S.me.id?' <span class="info">(나)</span>':''}</span>${pcLine(w)?`<span class="info" style="display:block">${esc(pcLine(w))}</span>`:''}</span></button>${id!==S.me.id?`<button class="btn sm" data-m="rm" data-id="${esc(id)}" data-write>목록에서 제외</button>`:''}</div>`}).join('');
   };
   const isDb=S.mode==='db'&&USER;
+  const ROLE={leader:'팀장',member:'팀원'};
   const renderInvites=()=>{
-    const box=$('#ivl',L.el);if(!box)return;
-    const ids=Object.keys(S.invites||{});
-    box.innerHTML=ids.length?`<div class="chips wrap">${ids.map(em=>`<span class="fchip">${esc(em)}<button type="button" data-m="uninvite" data-id="${esc(em)}" aria-label="초대 취소" style="margin-left:.3rem">${ic('x')}</button></span>`).join('')}</div>`:'';
+    const box=$('#ivbox',L.el);if(!box)return;
+    const admin=S.role==='admin',manager=admin||S.role==='leader';
+    if(box.dataset.role!==String(S.role)){
+      box.dataset.role=String(S.role);
+      box.innerHTML=manager?`<label for="iv-email">이메일로 초대</label><div class="inl"><input id="iv-email" type="email" placeholder="member@company.com" autocomplete="off">${admin?`<select id="iv-role" aria-label="권한"><option value="member">팀원</option><option value="leader">팀장</option></select>`:''}<button type="button" class="btn" data-m="invite" data-write>초대</button></div><p class="info" style="margin:.3rem 0 0">초대한 이메일로 Google 로그인하면 바로 접속할 수 있어요. 메일은 보내지 않으니 접속 링크를 직접 전달해 주세요.</p><div class="chips wrap" style="margin-top:.4rem"><button type="button" class="fchip" data-m="copylink">${ic('download')}접속 링크 복사</button></div><div class="lbl2" style="margin-top:.6rem">접속 권한</div><div id="ivl"></div>`
+        :`<p class="info">${S.role==='member'?'팀원 초대는 관리자와 팀장만 할 수 있어요.':'권한 정보를 확인하지 못했어요. 인터넷 연결이나 Firebase 보안 규칙 설정을 확인해 주세요.'}</p>`;
+    }
+    const list=$('#ivl',L.el);if(!list)return;
+    const rows=Object.entries(S.invites||{}).sort((a,b)=>a[0].localeCompare(b[0]));
+    list.innerHTML=rows.length?rows.map(([em,v])=>{
+      const role=v.role==='leader'?'leader':'member';
+      return `<div class="mrow"><span class="grow">${esc(em)}</span>${admin?`<select data-role="${esc(em)}" aria-label="${esc(em)} 권한">${Object.entries(ROLE).map(([k,n])=>`<option value="${k}" ${role===k?'selected':''}>${n}</option>`).join('')}</select>`:`<span class="info">${ROLE[role]}</span>`}${admin||role==='member'?`<button type="button" class="ibtn" data-m="uninvite" data-id="${esc(em)}" aria-label="${esc(em)} 접속 해제">${ic('x')}</button>`:''}</div>`;
+    }).join(''):`<p class="info">아직 초대한 사람이 없어요.</p>`;
   };
   const body=`
   <div id="ml"></div>
-  ${isDb?`<div class="fld"><label for="iv-email">이메일로 초대</label><div class="inl"><input id="iv-email" type="email" placeholder="member@company.com" autocomplete="off"><button type="button" class="btn" data-m="invite" data-write>초대</button></div><p class="info" style="margin:.3rem 0 0">이메일을 등록하면, 그 주소로 Google 로그인한 사람이 접속할 때 자동으로 팀원이 돼요. 이메일을 직접 보내드리진 않으니, 아래 버튼으로 접속 링크를 복사해서 전달해 주세요.</p><div class="chips wrap" style="margin-top:.4rem"><button type="button" class="fchip" data-m="copylink">${ic('download')}접속 링크 복사</button></div><div id="ivl" style="margin-top:.4rem"></div></div>
+  ${isDb?`<div class="fld" id="ivbox"></div>
   <div class="fld"><label for="ms">같은 조직의 팀원 찾아서 추가</label><input id="ms" type="search" placeholder="이름으로 검색" autocomplete="off"><div id="mr"></div></div>
-  <p class="info">팀원이 앱 주소로 접속해 Google로 로그인하면 자동으로 이 목록에 등록돼요. 제외해도 그 팀원이 다시 접속하면 목록에 다시 나타나요. 이름을 누르면 프로필을 볼 수 있어요.</p>`
+  <p class="info">팀원이 앱 주소로 접속해 Google로 로그인하면 자동으로 이 목록에 등록돼요. ‘목록에서 제외’는 담당자 목록에서만 빼요. 접속을 막으려면 ‘접속 권한’에서 해제해 주세요. 이름을 누르면 프로필을 볼 수 있어요.</p>`
   :`<p class="info">체험 모드예요. 담당자로 지정할 이름을 직접 추가할 수 있어요. 여러 명이 함께 쓰려면 Claude에 로그인해서 공유 링크로 열어 주세요.</p>`}`;
   const L=openLayer(sheet('팀원',body,isDb?`<button class="btn" data-m="close">닫기</button>`:`<button class="btn" data-m="close">닫기</button><button class="btn pri" data-m="addl" data-write>${ic('plus')}이름 추가</button>`,'lg'),{refresh:()=>{render();renderInvites()}});
   render();renderInvites();
@@ -1854,6 +1878,12 @@ function openMembers(){
     $('#mr',L.el).innerHTML=fresh.length?fresh.map(h=>`<div class="mrow"><span class="av lg" style="--c:${esc(h.color)}">${esc(initials(h.name))}</span><div class="grow">${esc(h.name)}</div><button class="btn sm" data-m="add" data-id="${esc(h.id)}" data-write>추가</button></div>`).join(''):(q?`<p class="info">검색 결과가 없어요.</p>`:'');
   };
   if(isDb){const ms=$('#ms',L.el);ms.addEventListener('input',renderHits);ms.addEventListener('focus',renderHits)}
+  L.el.addEventListener('change',e=>{
+    const sel=e.target.closest('select[data-role]');if(!sel)return;
+    const em=sel.dataset.role,cur=S.invites[em]||{};
+    dbSet('invites',em,{role:sel.value,invitedBy:cur.invitedBy||null,invitedAt:cur.invitedAt||Date.now()});
+    sel.blur();
+  });
   onLayerClick(L,{
     prof:b=>openProfile(b.dataset.id),
     add:async b=>{await dbSet('members',b.dataset.id,{joinedAt:Date.now(),addedBy:S.me.id||null});renderHits()},
@@ -1861,12 +1891,13 @@ function openMembers(){
     addl:async()=>{const n=await askText({title:'이름 추가',label:'팀원 이름',ok:'추가'});if(n){const id=uid('local_');dbSet('members',id,{name:n,color:hashColor(id),joinedAt:Date.now()})}},
     invite:async()=>{
       const inp=$('#iv-email',L.el),em=(inp.value||'').trim().toLowerCase();
-      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)){toast('올바른 이메일 주소를 입력해 주세요');return}
-      const ok=await dbSet('invites',em,{invitedBy:S.me.id||null,invitedAt:Date.now()},true);
-      if(ok){inp.value='';toast(`${em} 님을 초대 목록에 추가했어요. 메일은 가지 않으니 접속 링크를 직접 전달해 주세요`)}
-      else if(S.canWrite)toast('초대 목록에 저장하지 못했어요. Firestore 보안 규칙에 초대(invites) 허용이 필요해요')
+      if(!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(em)){toast('올바른 이메일 주소를 입력해 주세요');return}
+      const role=($('#iv-role',L.el)||{}).value==='leader'?'leader':'member';
+      const ok=await dbSet('invites',em,{role,invitedBy:S.me.id||null,invitedAt:Date.now()},true);
+      if(ok){inp.value='';const rs=$('#iv-role',L.el);if(rs)rs.value='member';toast(`${em} 님을 ${ROLE[role]}으로 초대했어요. 접속 링크를 전달해 주세요`)}
+      else if(S.canWrite)toast('초대하지 못했어요. 권한을 확인해 주세요')
     },
-    uninvite:async b=>{if(await askConfirm({title:'초대 취소',msg:`${b.dataset.id} 초대를 취소할까요?`,ok:'취소'}))dbDel('invites',b.dataset.id)},
+    uninvite:async b=>{if(await askConfirm({title:'접속 해제',msg:`${b.dataset.id} 의 접속 권한을 해제할까요?`,ok:'해제',danger:true}))dbDel('invites',b.dataset.id)},
     copylink:async()=>{
       try{await navigator.clipboard.writeText(location.href);toast('접속 링크를 복사했어요')}
       catch(e){toast(location.href)}
@@ -2327,6 +2358,7 @@ const ACT={
   nextweek(){S.date=addDays(S.date,7);schedule()},
   mypage(){closeMenu();openProfile()},
   retry(){location.reload()},
+  logout(){if(window.madiLogout)window.madiLogout()},
   trial(){startTrial()},
   toggle(a,row){if(!row)return;row.dataset.k==='t'?toggleTask(row.dataset.id):toggleRoutine(row.dataset.id,row.dataset.d)},
   open(a,row){if(!row)return;if(row.dataset.k==='t')openTaskModal(row.dataset.id);else openRoutineModal(row.dataset.id)},
@@ -2530,6 +2562,10 @@ function startTimers(){
 const MARK='<img class="gate-logo {c}" src="icon-192.png" alt="" width="72" height="72">';
 function showGate(kind){
   const g=$('#gate');g.hidden=!kind;if(!kind)return;
+  if(kind==='denied'){
+    $('#gate-body').innerHTML=`${MARK.replace('{c}','')}<h2>초대되지 않은 계정이에요</h2><p>관리자나 팀장에게 지금 로그인한 Google 이메일로 초대를 요청해 주세요.</p><div class="btns"><button class="btn pri" data-act="retry">다시 시도</button><button class="btn" data-act="logout">다른 계정으로 로그인</button></div>`;
+    return;
+  }
   $('#gate-body').innerHTML=kind==='checking'
     ?`${MARK.replace('{c}','spin')}<h2>로그인 정보를 확인하고 있어요</h2><p>잠시만 기다려 주세요.</p>`
     :`${MARK.replace('{c}','')}<h2>로그인이 필요해요</h2><p>Knotic은 Claude 계정으로 로그인한 팀원만 업무를 보고 저장할 수 있어요. Claude에 로그인한 상태에서, 공유받은 링크로 다시 열어 주세요.</p><div class="btns"><button class="btn pri" data-act="retry">다시 시도</button><button class="btn" data-act="trial">체험 모드로 둘러보기</button></div><p class="lnk">체험 모드의 내용은 이 기기에만 저장되고 팀과 공유되지 않아요.</p>`;
@@ -2550,6 +2586,7 @@ async function boot(){
   S.mode='db';DB=db;USER=user;S.me={id:me.id,name:me.name||'나'};
   try{S.canWrite=(await user.can('data.write'))!==false}catch(e){}
   showGate(null);subscribeAll();startTimers();
+  if(USER.watchRole)USER.watchRole(onRole);
   if(S.prefs.notifOS)ensureSW();
 }
 boot();
