@@ -637,6 +637,24 @@ input,textarea,select{-webkit-user-select:text;user-select:text;-webkit-touch-ca
 .gate-logo{width:4.5rem;height:4.5rem;border-radius:24%;box-shadow:0 10px 24px -8px rgba(40,90,200,.55)}
 .gate-logo.spin{animation:kpulse 1.2s ease-in-out infinite}
 @keyframes kpulse{50%{transform:scale(.9);opacity:.75}}
+
+/* ===== 모바일 상단 카드: 한 줄로 압축 (검색은 아이콘을 눌러 펼침) ===== */
+.sbtn{display:none;grid-area:sbtn}
+@media (max-width:900px){
+  .sbtn{display:inline-grid}
+  .sbtn[aria-expanded=true]{background:var(--pill);box-shadow:var(--pill-shadow)}
+  .sbtn.on{color:var(--accent)}
+  .top{grid-template-columns:auto minmax(0,1fr) auto auto auto;grid-template-areas:"menu ttl sbtn nav bell";gap:0 .1rem;padding:.3rem .35rem;border-radius:999px}
+  .top.searching{grid-template-areas:"menu ttl sbtn nav bell" "search search search search search";row-gap:.4rem;padding-bottom:.5rem;border-radius:26px}
+  .top .search{display:none}
+  .top.searching .search{display:block}
+  body.tab-other .top{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"menu ttl bell"}
+  .top .ibtn{width:2.3rem;height:2.3rem}
+  .ttlbox h1{font-size:1rem}
+  .ttlbox .sub #sub,.ttlbox .savest:not(.err):not(.off){display:none}
+  .ttlbox .sub{font-size:.75rem;gap:0}
+  .dnav .btn.is-today{display:none}
+}
 </style>
 </head>
 <body>
@@ -653,6 +671,7 @@ input,textarea,select{-webkit-user-select:text;user-select:text;-webkit-touch-ca
         <button class="ibtn" data-act="next" aria-label="다음 날" id="b-next"></button>
         <button class="ibtn calbtn" data-act="cal" aria-label="날짜 선택" id="b-cal"><input type="date" id="datepick" tabindex="-1" aria-hidden="true"></button>
       </div>
+      <button class="ibtn sbtn" id="sbtn" data-act="search" aria-label="검색 열기" aria-expanded="false" aria-controls="q"></button>
       <div class="search"><span id="i-search"></span><input id="q" type="search" placeholder="업무 검색" aria-label="업무 검색 (제목, 메모, 담당자, 카테고리)" autocomplete="off"><button class="fbtn" id="fbtn" data-act="filters" aria-label="필터 열기" aria-expanded="false" aria-controls="filters"><span class="badge" id="fbadge" hidden></span></button></div>
       <button class="ibtn bell" id="bellbtn" data-act="bell" aria-label="알림 모아보기"><span class="badge" id="bellbadge" hidden></span></button>
     </header>
@@ -827,7 +846,7 @@ function paintSave(){
   if(S.mode==='local'){cls+=' local';t='이 기기에 저장'}
   else if(!S.ready){t=''}
   else if(SV.err){cls+=' err';t='저장 실패'}
-  else if(SV.pending>0){cls+=' busy';t=navigator.onLine===false?'오프라인 · 연결되면 저장':'저장 중…'}
+  else if(SV.pending>0){cls+=' busy';t=navigator.onLine===false?'오프라인 · 연결되면 저장':'저장 중…';if(navigator.onLine===false)cls+=' off'}
   else t='저장됨';
   el.className=cls;el.textContent=t;el.hidden=!t;
 }
@@ -1089,6 +1108,10 @@ function paintTop(){
   const bd=$('#fbadge');bd.textContent=fc||'';bd.hidden=!fc;
   $('#dnav').hidden=!day;
   $('.search').hidden=!home;
+  const so=home&&!!(S.searchOpen||q||S.filterOpen),sb=$('#sbtn');
+  sb.hidden=!home;sb.setAttribute('aria-expanded',String(so));sb.classList.toggle('on',fc>0);
+  $('.top').classList.toggle('searching',so);
+  $('#dnav [data-act=today]').classList.toggle('is-today',S.date===todayStr());
   const bb=$('#bellbadge'),uc=unreadCount();bb.textContent=uc>9?'9+':(uc||'');bb.hidden=!uc;
   let t,s='';
   if(!home){t=S.tab==='me'?'마이페이지':'앱 설정';s=S.tab==='me'?'내 프로필과 업무 현황':'이 기기에만 적용돼요'}
@@ -2397,6 +2420,13 @@ const ACT={
     }else openTaskModal(null,{});
   },
   filters(){S.filterOpen=!S.filterOpen;schedule()},
+  search(){
+    const open=!$('.top').classList.contains('searching');
+    S.searchOpen=open;
+    if(open){$('.top').classList.add('searching');$('#q').focus()} /* 아이폰은 누른 즉시 포커스해야 키보드가 열려요 */
+    else{S.filterOpen=false;S.f.q='';$('#q').value=''}
+    schedule();
+  },
   tab(a){setTab(a.dataset.v)},
   bell(){openNotifs()},
   edit(){S.editing=!S.editing;schedule()},
@@ -2468,7 +2498,7 @@ document.addEventListener('keydown',e=>{
   const tag=(e.target.tagName||'').toLowerCase();
   if(['input','textarea','select'].includes(tag)||e.target.isContentEditable)return;
   if(e.key==='n'||e.key==='N'||e.key==='ㅜ'){e.preventDefault();if(!S.canWrite)return;const qw=$('#quick');if(qw&&!qw.hidden)$('#qa').focus();else openTaskModal(null,{})}
-  else if(e.key==='/'){e.preventDefault();$('#q').focus()}
+  else if(e.key==='/'){e.preventDefault();S.searchOpen=true;$('.top').classList.add('searching');$('#q').focus()}
 });
 
 /* ================= 브라우저 알림 ================= */
@@ -2614,6 +2644,7 @@ function buildStatic(){
   $('#b-prev').innerHTML=ic('chevL');$('#b-next').innerHTML=ic('chevR');
   $('#b-cal').insertAdjacentHTML('afterbegin',ic('cal'));
   $('#i-search').innerHTML=ic('search');
+  $('#sbtn').innerHTML=ic('search');
   $('#fbtn').insertAdjacentHTML('afterbegin',ic('filter'));
   $('#bellbtn').insertAdjacentHTML('afterbegin',ic('bell'));
   $('#qi').innerHTML=ic('plus');
