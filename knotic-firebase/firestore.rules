@@ -3,8 +3,8 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // 이 파일에는 이메일을 적지 않아요. 접속 권한은 Firestore 문서로 관리합니다.
-    //  · 관리자 : admins/{이메일 소문자}  (Firebase 콘솔에서만 만들 수 있어요)
-    //  · 팀장·팀원 : invites/{이메일 소문자} 의 role = 'leader' | 'member'  (앱의 팀원 화면에서 관리)
+    //  · 관리자 : admins/{이메일 소문자}  (콘솔에서만 만들 수 있고, 모든 매장에 접근)
+    //  · 팀장·팀원 : invites/{이메일 소문자} = { role: 'leader' | 'member', storeId }  (한 사람은 한 매장)
     function signedIn() {
       return request.auth != null && request.auth.token.email_verified == true;
     }
@@ -17,16 +17,22 @@ service cloud.firestore {
     function isInvited() {
       return signedIn() && exists(/databases/$(database)/documents/invites/$(myEmail()));
     }
-    function isLeader() {
-      return isInvited()
-        && get(/databases/$(database)/documents/invites/$(myEmail())).data.get('role', 'member') == 'leader';
+    function myInvite() {
+      return get(/databases/$(database)/documents/invites/$(myEmail())).data;
     }
-    function member() {
-      return isAdmin() || isInvited();
+    function inStore(sid) {
+      return isAdmin() || (isInvited() && myInvite().get('storeId', '') == sid);
+    }
+    function isLeaderOf(sid) {
+      return isInvited() && myInvite().get('storeId', '') == sid && myInvite().get('role', '') == 'leader';
+    }
+    function manages(sid) {
+      return isAdmin() || isLeaderOf(sid);
     }
     function validInvite() {
-      return request.resource.data.keys().hasOnly(['role', 'invitedBy', 'invitedAt'])
-        && request.resource.data.role in ['leader', 'member'];
+      return request.resource.data.keys().hasOnly(['role', 'storeId', 'invitedBy', 'invitedAt'])
+        && request.resource.data.role in ['leader', 'member']
+        && exists(/databases/$(database)/documents/stores/$(request.resource.data.storeId));
     }
 
     match /admins/{email} {
@@ -34,45 +40,53 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // 관리자는 모두, 팀장은 팀원(member)만 초대·해제할 수 있어요.
+    // 관리자는 모두, 팀장은 자기 매장의 팀원(member)만 초대·해제할 수 있어요.
     match /invites/{email} {
-      allow get: if signedIn() && (myEmail() == email || isAdmin() || isLeader());
-      allow list: if isAdmin() || isLeader();
+      allow get: if signedIn() && (myEmail() == email || isAdmin()
+        || (resource != null && isLeaderOf(resource.data.storeId)));
+      allow list: if isAdmin() || isLeaderOf(resource.data.storeId);
       allow create: if validInvite() && email == email.lower()
-        && (isAdmin() || (isLeader() && request.resource.data.role == 'member'));
+        && (isAdmin() || (isLeaderOf(request.resource.data.storeId) && request.resource.data.role == 'member'));
       allow update: if validInvite()
-        && (isAdmin() || (isLeader()
-          && resource.data.get('role', 'member') == 'member'
+        && (isAdmin() || (isLeaderOf(resource.data.storeId)
+          && request.resource.data.storeId == resource.data.storeId
+          && resource.data.role == 'member'
           && request.resource.data.role == 'member'));
       allow delete: if isAdmin()
-        || (isLeader() && resource.data.get('role', 'member') == 'member');
-    }
-
-    // 프로필: 팀원 모두 읽기, 본인 것만 쓰기
-    match /users/{uid} {
-      allow read: if member();
-      allow write: if member() && request.auth.uid == uid;
-    }
-    match /people/{uid} {
-      allow read: if member();
-      allow write: if member() && request.auth.uid == uid;
-    }
-
-    // 알림: 팀원 누구나 만들 수 있고, 받는 사람만 읽기/삭제
-    match /notifs/{id} {
-      allow create: if member();
-      allow read, delete: if member() && resource.data.to == request.auth.uid;
+        || (isLeaderOf(resource.data.storeId) && resource.data.role == 'member');
     }
 
     // 내 알림 확인 시각
     match /data/users/{uid}/state {
-      allow read, write: if member() && request.auth.uid == uid;
+      allow read, write: if (isAdmin() || isInvited()) && request.auth.uid == uid;
     }
 
-    // 업무 데이터: 수정·삭제는 팀원 모두 가능
-    match /{col}/{id} {
-      allow read, write: if member()
-        && col in ['tasks', 'routines', 'rlog', 'cats', 'members', 'meta'];
+    // 매장: 다른 매장의 데이터는 읽을 수도 쓸 수도 없어요.
+    match /stores/{sid} {
+      allow get: if inStore(sid);
+      allow list: if isAdmin();
+      allow create: if isAdmin();
+      allow update: if manages(sid)
+        && request.resource.data.keys().hasOnly(['name', 'defaultCat', 'overdueOnDone', 'createdAt', 'migratedAt']);
+
+      match /users/{uid} {
+        allow read: if inStore(sid);
+        allow write: if inStore(sid) && request.auth.uid == uid;
+      }
+      match /people/{uid} {
+        allow read: if inStore(sid);
+        allow write: if inStore(sid) && (request.auth.uid == uid || manages(sid));
+      }
+      // 알림: 같은 매장이면 만들 수 있고, 받는 사람만 읽기/삭제
+      match /notifs/{id} {
+        allow create: if inStore(sid);
+        allow read, delete: if inStore(sid) && resource.data.to == request.auth.uid;
+      }
+      // 업무 데이터: 수정·삭제는 매장 팀원 모두 가능
+      match /{col}/{id} {
+        allow read, write: if inStore(sid)
+          && col in ['tasks', 'routines', 'rlog', 'cats', 'members', 'meta'];
+      }
     }
   }
 }

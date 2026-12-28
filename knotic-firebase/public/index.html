@@ -772,7 +772,7 @@ const DEF_PREFS={skin:'auto',scale:1,font:'plex',accent:'lagoon',accentCustom:'#
 const S={
   ready:false,mode:'local',canWrite:true,me:{id:'local_me',name:'나'},
   tasks:{},routines:{},rlog:{},cats:{},members:{},people:{},meta:{},profiles:{},invites:{},
-  role:null,date:todayStr(),view:'day',tab:'home',editing:false,filterOpen:false,notifs:{},seen:null,collapsed:new Set(LS.get('worktodo.collapsed',[])),
+  role:null,entered:false,storeId:null,store:{},stores:{},date:todayStr(),view:'day',tab:'home',editing:false,filterOpen:false,notifs:{},seen:null,collapsed:new Set(LS.get('worktodo.collapsed',[])),
   f:{assignee:'all',cat:'all',prio:'all',q:'',hideDone:false,group:'cat',sort:'priority'},rowOpen:new Set(),monthOpen:false,monthView:null,
   prefs:Object.assign({},DEF_PREFS,LS.get('worktodo.prefs',{}))
 };
@@ -806,17 +806,14 @@ function applyPrefs(){
 /* 화면 설정은 기기(브라우저)마다 따로 저장 */
 function savePrefs(){
   LS.set('worktodo.prefs',S.prefs);
-  if(S.mode==='db'&&DB&&S.me&&S.me.id){
-    try{DB.doc(`data/users/${S.me.id}/prefs`).set(S.prefs).catch(()=>{})}catch(e){}
-  }
 }
 
 /* ================= 저장소 ================= */
 const LKEY='worktodo.local.v1';
-function saveLocal(){LS.set(LKEY,{tasks:S.tasks,routines:S.routines,rlog:S.rlog,cats:S.cats,members:S.members,people:S.people,notifs:S.notifs,meta:S.meta})}
+function saveLocal(){LS.set(LKEY,{tasks:S.tasks,routines:S.routines,rlog:S.rlog,cats:S.cats,members:S.members,people:S.people,notifs:S.notifs,meta:S.meta,store:S.store})}
 function loadLocal(){
   const d=LS.get(LKEY,null);
-  if(d)[...KEYS,'meta','notifs'].forEach(k=>{S[k]=d[k]||{}});
+  if(d)[...KEYS,'meta','notifs','store'].forEach(k=>{S[k]=d[k]||{}});
   if(!S.members.local_me){S.members.local_me={name:'나',joinedAt:Date.now()}}
 }
 function mergeDeep(a,b){
@@ -841,18 +838,24 @@ function dbFail(e){
   else if(e&&e.code==='invalid_argument')toast('저장하지 못했어요. 이미 삭제되었거나 수정 권한이 없어요');
   else toast('저장하지 못했어요. 잠시 후 다시 시도해 주세요');
 }
+/* 매장 데이터는 stores/{매장}/ 아래에, 접속 권한(invites)만 공용 위치에 저장 */
+const P=path=>`stores/${S.storeId}/${path}`;
+const pathOf=(col,id)=>col==='invites'?'invites/'+id:col==='store'?'stores/'+S.storeId:P(col==='meta'?'meta/workspace':`${col}/${id}`);
 function write(col,id,op,data,quiet){
   if(!S.canWrite){toast('읽기 전용 상태라 수정할 수 없어요');return Promise.resolve()}
   if(S.mode==='local'){
     if(col==='meta'){S.meta=op==='delete'?{}:mergeDeep(S.meta,data)}
+    else if(col==='store'){S.store=mergeDeep(S.store,data)}
     else if(op==='set'){S[col][id]=data}
+    else if(op==='merge'){S[col][id]=mergeDeep(S[col][id]||{},data)}
     else if(op==='update'){if(!S[col][id])return Promise.resolve();S[col][id]=mergeDeep(S[col][id],data)}
+    else if(op==='addTo'){const x=S[col][id];if(x)for(const[k,v]of Object.entries(data))x[k]=[...(x[k]||[]),v]}
     else delete S[col][id];
     saveLocal();schedule();return Promise.resolve();
   }
-  const ref=col==='meta'?DB.doc('meta/workspace'):DB.doc(`${col}/${id}`);
+  const ref=DB.doc(pathOf(col,id));
   SV.pending++;paintSave();
-  return new Promise(res=>res(op==='set'?ref.set(data):op==='update'?ref.update(data):ref.delete()))
+  return new Promise(res=>res(op==='delete'?ref.delete():ref[op](data)))
     .then(()=>{SV.err=false;SV.last=Date.now();return true})
     .catch(e=>{SV.err=true;if(quiet)console.error(e);else dbFail(e);return false})
     .finally(()=>{SV.pending--;paintSave()});
@@ -864,45 +867,75 @@ const dbDel=(c,i)=>write(c,i,'delete');
 function subscribeAll(){
   const fail=e=>{console.error(e);if(!S.ready){S.loadError=true;schedule()}};
   KEYS.forEach(col=>{
-    DB.collection(col).onSnapshot(snap=>{
+    DB.collection(P(col)).onSnapshot(snap=>{
       const m={};snap.docs.forEach(d=>{m[d.id]=d.data()});
       S[col]=m;got[col]=true;onData();
     },e=>{if(col==='tasks'&&e&&e.code==='permission-denied')denied();else fail(e)});
   });
-  DB.doc('meta/workspace').onSnapshot(s=>{S.meta=s.exists?s.data():{};got.meta=true;onData()},fail);
-  DB.collection('notifs').where('to','==',S.me.id).limit(200).onSnapshot(snap=>{
-    const m={};snap.docs.forEach(d=>{m[d.id]=d.data()});
+  DB.doc('stores/'+S.storeId).onSnapshot(s=>{if(s.exists){S.store=s.data();schedule()}},fail);
+  DB.doc(P('meta/workspace')).onSnapshot(s=>{S.meta=s.exists?s.data():{};got.meta=true;onData()},fail);
+  DB.collection(P('notifs')).where('to','==',S.me.id).onSnapshot(snap=>{
+    /* 최신 200개만 보여줌 (정렬 색인 없이 동작하도록 받은 뒤 정렬) */
+    const all=snap.docs.map(d=>[d.id,d.data()]).sort((a,b)=>(b[1].at||0)-(a[1].at||0));
+    const m=Object.fromEntries(all.slice(0,200));
     const fresh=notifInit?Object.entries(m).filter(([id,n])=>!S.notifs[id]&&n.type!=='remind'&&n.by!==S.me.id):[];
     const first=!notifInit;S.notifs=m;notifInit=true;
     if(fresh.length){const n=fresh.sort((a,b)=>b[1].at-a[1].at)[0][1];toast(notifPlain(n)+(fresh.length>1?` 외 ${fresh.length-1}건`:''))}
     fresh.forEach(([,n])=>{const k=S.prefs.notifKinds||{};const ok=(n.type==='assign'&&k.assign)||(n.type==='comment'&&k.comment);if(ok)osNotify('Knotic',notifPlain(n).replace(/<[^>]+>/g,''),'n'+(n.taskId||''))});
-    if(first&&S.canWrite)Object.entries(m).filter(([,n])=>n.at<Date.now()-30*864e5).forEach(([id])=>dbDel('notifs',id));
+    if(first&&S.canWrite)all.filter(([,n],i)=>i>=200||n.at<Date.now()-30*864e5).forEach(([id])=>dbDel('notifs',id));
     schedule();
   },fail);
   DB.doc(`data/users/${S.me.id}/state`).onSnapshot(s=>{S.seen=(s.exists&&s.data().notifSeen)||0;schedule()},()=>{S.seen=0});
-  DB.doc(`data/users/${S.me.id}/prefs`).onSnapshot(s=>{
-    if(s.exists){
-      S.prefs=Object.assign({},DEF_PREFS,s.data());
-      LS.set('worktodo.prefs',S.prefs);
-      applyPrefs();schedule();
-    }
-  },()=>{});
 }
 /* 초대되지 않았거나 초대가 해제된 계정: 화면의 데이터를 비우고 안내 */
 function denied(){
   [...KEYS,'meta','notifs','invites'].forEach(k=>{S[k]={}});
   S.ready=false;layers.slice().forEach(l=>closeLayer(l));schedule();showGate('denied');
 }
-/* 권한이 바뀌면 화면에 바로 반영. 초대 목록은 관리자·팀장만 읽을 수 있어요 */
+/* 권한이 정해지면 매장에 들어가고, 바뀌면 바로 반영 */
 let offInvites=null;
-function onRole(r){
-  const was=S.role;S.role=r;
-  if(r==='none'&&(was==='member'||was==='leader')){denied();if(window.madiWipe)window.madiWipe();return}
-  const manager=r==='admin'||r==='leader';
-  if(manager&&!offInvites)offInvites=DB.collection('invites').onSnapshot(snap=>{const m={};snap.docs.forEach(d=>{m[d.id]=d.data()});S.invites=m;schedule()},()=>{});
+function syncInvites(){
+  const manager=S.entered&&(S.role==='admin'||S.role==='leader');
+  if(manager&&!offInvites)offInvites=DB.collection('invites').where('storeId','==',S.storeId).onSnapshot(snap=>{const m={};snap.docs.forEach(d=>{m[d.id]=d.data()});S.invites=m;schedule()},()=>{});
   else if(!manager&&offInvites){offInvites();offInvites=null;S.invites={}}
-  schedule();
 }
+function enterStore(sid){
+  if(S.entered)return;
+  S.entered=true;S.storeId=sid;USER.setStore(sid,S.me);
+  showGate(null);subscribeAll();syncInvites();startTimers();
+}
+/* 관리자는 모든 매장 중 마지막으로 보던 곳으로 */
+function startAdmin(){
+  DB.collection('stores').onSnapshot({includeMetadataChanges:true},snap=>{
+    const m={};snap.docs.forEach(d=>{m[d.id]=d.data()});S.stores=m;
+    if(!S.entered){
+      const ids=Object.keys(m).sort((a,b)=>(m[a].createdAt||0)-(m[b].createdAt||0)),last=LS.get('worktodo.store',null);
+      if(ids.length)enterStore(m[last]?last:ids[0]);
+      else if(!snap.metadata.fromCache)showGate('nostore');
+    }
+    schedule();
+  },e=>{console.error(e);showGate('setup')});
+}
+let adminStarted=false;
+function onRole(r,sid){
+  if(r===null){if(!S.entered)showGate('setup');return}
+  if(r==='none'){const was=S.entered;denied();if(was&&window.madiWipe)window.madiWipe();return}
+  S.role=r;
+  if(r==='admin'){if(!adminStarted){adminStarted=true;startAdmin()}}
+  else if(S.entered&&sid!==S.storeId){(window.madiWipe?window.madiWipe():Promise.resolve()).then(()=>location.reload());return}
+  else enterStore(sid);
+  syncInvites();schedule();
+}
+async function newStore(){
+  const name=await askText({title:'새 매장',label:'매장 이름',placeholder:'예: 강남점',ok:'만들기'});
+  if(!name)return false;
+  const id=uid('s');
+  const saved=DB.doc('stores/'+id).set({name,defaultCat:'',overdueOnDone:false,createdAt:Date.now()});
+  try{await Promise.race([saved,new Promise(r=>setTimeout(r,4000))])}catch(e){dbFail(e);return false}
+  LS.set('worktodo.store',id);location.reload();return true;
+}
+const canManage=()=>S.mode==='local'||S.role==='admin'||S.role==='leader';
+const defCat=()=>{const c=S.store.defaultCat;return c&&S.cats[c]?c:''};
 let memberTried=false;
 function onData(){
   if(!S.ready&&KEYS.every(k=>got[k])&&got.meta){S.ready=true;setTimeout(maybeShowIntro,400)}
@@ -982,7 +1015,7 @@ function itemsOn(d){
   for(const [id,t] of Object.entries(S.tasks)){
     /* 완료한 날(doneDate)에도 보여주되, 이미 기한이 지난(밀린) 업무는 오늘로 끌어오지 않고 원래 날짜에만 완료로 남긴다.
        오늘로 미루기를 하면 날짜·마감이 오늘 이후로 바뀌므로 그 뒤 완료하면 오늘에 그대로 표시된다. */
-    if((t.date<=d&&d<=endOf(t))||(t.done&&t.doneDate===d&&endOf(t)>=d))out.push(taskItem(t,id));
+    if((t.date<=d&&d<=endOf(t))||(t.done&&t.doneDate===d&&(S.store.overdueOnDone||endOf(t)>=d)))out.push(taskItem(t,id));
   }
   for(const [id,r] of Object.entries(S.routines)){
     if(r.active!==false&&(r.days||[]).includes(dow(d))&&(!r.start||r.start<=d))out.push(routineItem(r,id,d));
@@ -1077,7 +1110,9 @@ function paintNotice(){
   document.body.classList.toggle('ro',!S.canWrite);
 }
 
+const storeName=()=>(S.mode==='db'?S.store.name:S.meta.name)||'우리 팀 업무';
 function paintSide(){
+  if(document.activeElement&&document.activeElement.id==='storesel')return;
   const sc0=$('#side').scrollTop;
   const od=overdueItems().length,up=upcomingItems().length;
   const rc=Object.values(S.routines).filter(r=>r.active!==false).length;
@@ -1094,7 +1129,8 @@ function paintSide(){
   $('#side').innerHTML=`
   <div>
     <div class="brand"><img class="brandimg" src="icon-192.png" alt="" width="34" height="34"><b>Knotic</b></div>
-    <button class="wsbtn" data-act="wsname" data-write aria-label="팀 이름 바꾸기"><span>${esc(S.meta.name||'우리 팀 업무')}</span>${ic('edit')}</button>
+    ${S.mode==='db'&&S.role==='admin'?`<div class="inl" style="margin-top:.5rem"><select id="storesel" aria-label="매장 선택" style="flex:1;min-width:0">${Object.entries(S.stores).sort((a,b)=>(a[1].createdAt||0)-(b[1].createdAt||0)).map(([id,s])=>`<option value="${esc(id)}" ${id===S.storeId?'selected':''}>${esc(s.name)}</option>`).join('')}</select><button class="btn sm" data-act="newstore">+ 매장</button></div>`:''}
+    ${canManage()?`<button class="wsbtn" data-act="wsname" data-write aria-label="${S.mode==='db'?'매장':'팀'} 이름 바꾸기"><span>${S.mode==='db'&&S.role==='admin'?'매장 이름 바꾸기':esc(storeName())}</span>${ic('edit')}</button>`:`<div class="wsbtn">${esc(storeName())}</div>`}
   </div>
   <button class="memb" data-act="members">${avs(mem,4)}<span style="white-space:nowrap">팀원 ${mem.length}명 · 관리</span></button>
   <nav class="nav" aria-label="보기">
@@ -1425,7 +1461,7 @@ const newTaskBase=(title,p)=>({title,cat:p.cat||'',assignees:p.assignees||[],pri
 function quickAdd(title,as,est,cat){
   const p=presetFromFilter();
   const nid=uid('t'),asg=as&&as.length?as:p.assignees;
-  dbSet('tasks',nid,{...newTaskBase(title,{...p,assignees:asg,cat:cat||p.cat}),est:est||null});
+  dbSet('tasks',nid,{...newTaskBase(title,{...p,assignees:asg,cat:cat||p.cat||defCat()}),est:est||null});
   (asg||[]).forEach(a=>notify(a,'assign',title,nid));
 }
 /* @담당자 파서 */
@@ -1553,6 +1589,7 @@ function openTaskModal(id,preset={}){
   const ed=id&&S.tasks[id]?S.tasks[id]:null;
   const t=ed?clone(ed):newTaskBase(preset.title||'',{...presetFromFilter(),...preset});
   if(!ed&&preset.est)t.est=preset.est;
+  if(!ed&&!t.cat)t.cat=defCat();
   const st={as:new Set(t.assignees||[]),prio:t.prio||'mid',comments:t.comments||[]};
   const rem=t.remind||{};
   const moreOpen=!!(ed)||!!(t.date&&t.date!==todayStr())||!!t.est||!!t.remind||!!(t.note&&t.note.trim());
@@ -1598,7 +1635,7 @@ function openTaskModal(id,preset={}){
     if(dl&&dl<date){err('데드라인은 수행일보다 빠를 수 없어요');return}
     let remind=null;
     if(g('#f-rem').checked){const rd=g('#f-rd').value,rt=g('#f-rt').value||'09:00';if(!rd){err('알림 날짜를 선택해 주세요');return}remind={date:rd,time:rt}}
-    const data={title,cat:g('#f-cat').value,assignees:[...st.as],prio:st.prio,date,deadline:dl,deadlineTime:dlt,remind,note:g('#f-note').value.trim(),est:estVal()};
+    const data={title,cat:g('#f-cat').value||(ed?'':defCat()),assignees:[...st.as],prio:st.prio,date,deadline:dl,deadlineTime:dlt,remind,note:g('#f-note').value.trim(),est:estVal()};
     if(ed){dbUpd('tasks',id,data);data.assignees.filter(a=>!(ed.assignees||[]).includes(a)).forEach(a=>notify(a,'assign',title,id))}
     else{const nid=uid('t');dbSet('tasks',nid,{...newTaskBase(title,{}),...data});data.assignees.forEach(a=>notify(a,'assign',title,nid))}
     closeLayer(L);
@@ -1607,7 +1644,7 @@ function openTaskModal(id,preset={}){
     const inp=g('#f-cm'),text=inp.value.trim();if(!text||!ed)return;
     const c={id:uid('c'),by:S.me.id||'local_me',at:Date.now(),text};
     const cur=(S.tasks[id]&&S.tasks[id].comments)||st.comments;
-    st.comments=[...cur,c].slice(-50);dbUpd('tasks',id,{comments:st.comments});
+    st.comments=[...cur,c];write('tasks',id,'addTo',{comments:c});
     recipientsOf(S.tasks[id]||ed).forEach(r=>notify(r,'comment',ed.title,id,text.slice(0,60)));
     inp.value='';renderCms();
   };
@@ -1683,6 +1720,7 @@ function openPostpone(ids){
 function openRoutineModal(id){
   const ed=id&&S.routines[id]?S.routines[id]:null;
   const r=ed?clone(ed):{title:'',days:[1,2,3,4,5],cat:'',assignees:[],prio:'mid',time:'',active:true};
+  if(!ed&&!r.cat)r.cat=defCat();
   const st={days:new Set(r.days||[]),as:new Set(r.assignees||[]),prio:r.prio||'mid'};
   const body=`
   <div class="fld"><label for="r-title">루틴 업무</label><input id="r-title" type="text" data-focus maxlength="100" value="${esc(r.title)}" placeholder="예: 아침 메일 확인, 주간 회의"></div>
@@ -1706,7 +1744,7 @@ function openRoutineModal(id){
     const title=g('#r-title').value.trim();
     if(!title){g('#r-err').textContent='루틴 이름을 입력해 주세요';return}
     if(!st.days.size){g('#r-err').textContent='반복할 요일을 하나 이상 선택해 주세요';return}
-    const data={title,days:[...st.days].sort((a,b)=>a-b),cat:g('#r-cat').value,assignees:[...st.as],prio:st.prio,time:g('#r-time').value||''};
+    const data={title,days:[...st.days].sort((a,b)=>a-b),cat:g('#r-cat').value||(ed?'':defCat()),assignees:[...st.as],prio:st.prio,time:g('#r-time').value||''};
     if(ed)dbUpd('routines',id,data);else dbSet('routines',uid('r'),{...data,active:true,start:todayStr(),createdAt:Date.now()});
     closeLayer(L);
   };
@@ -1881,7 +1919,7 @@ function openMembers(){
   L.el.addEventListener('change',e=>{
     const sel=e.target.closest('select[data-role]');if(!sel)return;
     const em=sel.dataset.role,cur=S.invites[em]||{};
-    dbSet('invites',em,{role:sel.value,invitedBy:cur.invitedBy||null,invitedAt:cur.invitedAt||Date.now()});
+    dbSet('invites',em,{role:sel.value,storeId:S.storeId,invitedBy:cur.invitedBy||null,invitedAt:cur.invitedAt||Date.now()});
     sel.blur();
   });
   onLayerClick(L,{
@@ -1893,9 +1931,14 @@ function openMembers(){
       const inp=$('#iv-email',L.el),em=(inp.value||'').trim().toLowerCase();
       if(!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(em)){toast('올바른 이메일 주소를 입력해 주세요');return}
       const role=($('#iv-role',L.el)||{}).value==='leader'?'leader':'member';
-      const ok=await dbSet('invites',em,{role,invitedBy:S.me.id||null,invitedAt:Date.now()},true);
+      if(S.role==='admin'){
+        let other=null;
+        try{const x=await DB.doc('invites/'+em).get();if(x.exists&&x.data().storeId!==S.storeId)other=(S.stores[x.data().storeId]||{}).name||'다른 매장'}catch(e){}
+        if(other&&!await askConfirm({title:'매장 옮기기',msg:`${em} 님은 ‘${other}’ 소속이에요. 이 매장으로 옮길까요?`,ok:'옮기기'}))return;
+      }
+      const ok=await dbSet('invites',em,{role,storeId:S.storeId,invitedBy:S.me.id||null,invitedAt:Date.now()},true);
       if(ok){inp.value='';const rs=$('#iv-role',L.el);if(rs)rs.value='member';toast(`${em} 님을 ${ROLE[role]}으로 초대했어요. 접속 링크를 전달해 주세요`)}
-      else if(S.canWrite)toast('초대하지 못했어요. 권한을 확인해 주세요')
+      else if(S.canWrite)toast('초대하지 못했어요. 이미 다른 매장 소속이거나 권한이 없어요')
     },
     uninvite:async b=>{if(await askConfirm({title:'접속 해제',msg:`${b.dataset.id} 의 접속 권한을 해제할까요?`,ok:'해제',danger:true}))dbDel('invites',b.dataset.id)},
     copylink:async()=>{
@@ -1908,9 +1951,18 @@ function openMembers(){
 /* ================= 화면 설정 ================= */
 const GLASS_PRESETS=[['기본',50,26],['맑은 유리',75,34],['진한 유리',25,18],['불투명',0,0]];
 function openSettings(){setTab('settings')}
+function paintStoreSet(){
+  const box=$('#store-set');if(!box)return;
+  box.hidden=!(canManage()&&(S.ready||S.mode==='local'));
+  if(box.hidden||(document.activeElement&&box.contains(document.activeElement)))return;
+  box.style.cssText='display:grid;gap:1.1rem';
+  box.innerHTML=`<div class="fld"><label for="st-cat">기본 카테고리<span class="hint">매장 전체</span></label><select id="st-cat" data-store="defaultCat" style="width:100%">${catOptions(defCat(),'지정 안 함 (미분류)')}</select><p class="info">카테고리를 고르지 않고 등록한 업무·루틴이 여기로 들어가요.</p></div>
+  <div class="fld"><label for="st-od">밀린 업무를 완료하면<span class="hint">매장 전체</span></label><select id="st-od" data-store="overdueOnDone" style="width:100%"><option value="0" ${S.store.overdueOnDone?'':'selected'}>원래 날짜에만 완료로 남기기</option><option value="1" ${S.store.overdueOnDone?'selected':''}>완료한 날에도 보여주기</option></select></div>`;
+}
 function mountSettings(el){
   const hasSample=()=>[S.tasks,S.routines,S.cats].some(m=>Object.values(m).some(x=>x&&x.sample));
-  el.innerHTML=`<div id="sb" style="display:grid;gap:1.1rem"></div>`;
+  el.innerHTML=`<div id="store-set"></div><div id="sb" style="display:grid;gap:1.1rem"></div>`;
+  paintStoreSet();
   const render=()=>{
     const p=S.prefs,cc=p.accentCustom||'#2F6F73',sc=Math.round(p.scale*100);
     $('#sb',el).innerHTML=`
@@ -1938,9 +1990,9 @@ function mountSettings(el){
     <div class="pv"><div class="pv-bg"></div><div class="pv-card"><span class="chk tpl" aria-hidden="true" style="border-style:solid">${ic('check')}</span><div><div style="font-weight:500">주간 업무 보고서 작성</div><div class="info" style="color:var(--ink2)">기획 › 회의 · 오늘 마감</div></div></div></div>
     ${hasSample()?`<div class="fld"><label>예시 데이터</label><button class="btn" data-m="clr" data-write>예시 업무·루틴·카테고리 모두 지우기</button></div>`:''}
     <div class="fld"><label>데이터 백업</label>
-      <div class="chips wrap"><button type="button" class="fchip" data-m="backup">${ic('download')}백업 파일 내려받기</button><button type="button" class="fchip" data-m="restore">백업 파일 가져오기</button></div>
+      <div class="chips wrap"><button type="button" class="fchip" data-m="backup">${ic('download')}백업 파일 내려받기</button>${canManage()?`<button type="button" class="fchip" data-m="restore">백업 파일 가져오기</button>`:''}</div>
       <input type="file" id="pf-restore" accept="application/json" hidden>
-      <p class="info">업무·루틴·카테고리를 파일 하나로 저장해요. 실수로 지웠거나 기기를 바꿀 때, 가져오기로 되돌릴 수 있어요.</p>
+      <p class="info">이 매장의 업무·루틴·완료 기록·카테고리·프로필을 파일 하나로 저장해요. 가져오기는 관리자와 팀장만 할 수 있어요.</p>
     </div>
     <div><button class="btn sm" data-m="reset">모든 화면 설정 초기화</button></div>
     <p class="info">앱 설정은 지금 쓰고 있는 이 기기(브라우저)에만 저장돼요. 폰과 컴퓨터에서 글자 크기나 색을 각각 다르게 쓸 수 있고, 팀원의 화면에는 영향을 주지 않아요.</p>`;
@@ -1982,7 +2034,8 @@ function mountSettings(el){
 }
 
 function exportBackup(){
-  const data={app:'Knotic',version:1,exportedAt:Date.now(),tasks:S.tasks,routines:S.routines,cats:S.cats};
+  const data={app:'Knotic',version:2,exportedAt:Date.now(),store:{name:storeName(),defaultCat:S.store.defaultCat||'',overdueOnDone:!!S.store.overdueOnDone},
+    tasks:S.tasks,routines:S.routines,rlog:S.rlog,cats:S.cats,members:S.members,people:S.people,meta:S.meta};
   const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');a.href=url;a.download=`Knotic_백업_${todayStr()}.json`;document.body.appendChild(a);a.click();a.remove();
@@ -1997,10 +2050,13 @@ function importBackup(file){
     if(!data||typeof data!=='object'){toast('올바른 백업 파일이 아니에요');return}
     const counts={tasks:Object.keys(data.tasks||{}).length,routines:Object.keys(data.routines||{}).length,cats:Object.keys(data.cats||{}).length};
     if(!(counts.tasks+counts.routines+counts.cats)){toast('백업 파일에 복원할 내용이 없어요');return}
-    if(!await askConfirm({title:'백업 가져오기',msg:`업무 ${counts.tasks}개, 루틴 ${counts.routines}개, 카테고리 ${counts.cats}개를 이 목록에 더할까요? 같은 항목이 있으면 백업 내용으로 덮어써요.`,ok:'가져오기'}))return;
-    for(const [id,v] of Object.entries(data.tasks||{}))await dbSet('tasks',id,v);
-    for(const [id,v] of Object.entries(data.routines||{}))await dbSet('routines',id,v);
-    for(const [id,v] of Object.entries(data.cats||{}))await dbSet('cats',id,v);
+    if(!await askConfirm({title:'백업 가져오기',msg:`업무 ${counts.tasks}개, 루틴 ${counts.routines}개, 카테고리 ${counts.cats}개와 완료 기록·프로필을 ‘${storeName()}’에 더할까요? 같은 항목이 있으면 백업 내용으로 덮어써요.`,ok:'가져오기'}))return;
+    const jobs=[],each=(col,op)=>Object.entries(data[col]||{}).forEach(([id,v])=>jobs.push(write(col,id,op,clone(v))));
+    ['tasks','routines','cats','members','people'].forEach(c=>each(c,'set'));
+    each('rlog','merge');
+    if(data.meta&&Object.keys(data.meta).length)jobs.push(write('meta','workspace','set',clone(data.meta)));
+    if(data.store&&S.mode==='db')jobs.push(dbUpd('store',S.storeId,{defaultCat:data.store.defaultCat||'',overdueOnDone:!!data.store.overdueOnDone}));
+    await Promise.all(jobs);
     toast('백업을 불러왔어요');
   };
   reader.readAsText(file,'utf-8');
@@ -2048,6 +2104,7 @@ function paintPage(){
     S.pageTab=S.tab;pg.innerHTML='<div class="pgbox" id="pgbox"></div>';
     (S.tab==='me'?mountMe:mountSettings)($('#pgbox'));
   }else if(S.tab==='me'&&S.refreshMe)S.refreshMe();
+  if(S.tab==='settings')paintStoreSet();
 }
 function paintListbar(){
   const el=$('#listbar');
@@ -2289,8 +2346,8 @@ function toggleTask(id){
   else dbUpd('tasks',id,{done:false,doneDate:null,doneBy:null,doneAt:null});
 }
 function setRlog(date,rid,val){
-  const cur=S.rlog[date];
-  if(cur)dbUpd('rlog',date,{items:{[rid]:val}});else dbSet('rlog',date,{items:{[rid]:val}});
+  /* 합치기 저장: 같은 날 다른 루틴을 동시에 체크해도 서로 지우지 않음 */
+  write('rlog',date,'merge',{items:{[rid]:val}});
 }
 function toggleRoutine(rid,date){
   const lg=S.rlog[date]&&S.rlog[date].items&&S.rlog[date].items[rid];
@@ -2359,6 +2416,10 @@ const ACT={
   mypage(){closeMenu();openProfile()},
   retry(){location.reload()},
   logout(){if(window.madiLogout)window.madiLogout()},
+  async newstore(){
+    const gated=!$('#gate').hidden;closeMenu();showGate(null);
+    if(!await newStore()&&gated)showGate('nostore');
+  },
   trial(){startTrial()},
   toggle(a,row){if(!row)return;row.dataset.k==='t'?toggleTask(row.dataset.id):toggleRoutine(row.dataset.id,row.dataset.d)},
   open(a,row){if(!row)return;if(row.dataset.k==='t')openTaskModal(row.dataset.id);else openRoutineModal(row.dataset.id)},
@@ -2377,7 +2438,11 @@ const ACT={
   gooverdue(){goto('overdue')},
   seedcats(){seedCats();toast('추천 카테고리를 만들었어요')},
   sample(){sampleData()},
-  async wsname(){const n=await askText({title:'팀 이름',label:'사이드바에 표시할 이름',value:S.meta.name||'',ok:'저장'});if(n)write('meta','workspace','set',{...S.meta,name:n})}
+  async wsname(){
+    const db=S.mode==='db';
+    const n=await askText({title:db?'매장 이름':'팀 이름',label:'사이드바에 표시할 이름',value:storeName(),ok:'저장'});
+    if(n){if(db)dbUpd('store',S.storeId,{name:n});else write('meta','workspace','set',{...S.meta,name:n})}
+  }
 };
 document.addEventListener('click',e=>{
   const a=e.target.closest('[data-act]');if(!a)return;
@@ -2389,6 +2454,8 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   const t=e.target;
+  if(t.id==='storesel'){LS.set('worktodo.store',t.value);location.reload();return}
+  if(t.dataset&&t.dataset.store)dbUpd('store',S.storeId,{[t.dataset.store]:t.dataset.store==='overdueOnDone'?t.value==='1':t.value});
   if(t.dataset&&t.dataset.f){S.f[t.dataset.f]=t.type==='checkbox'?t.checked:t.value;schedule()}
   if(t.id==='datepick'&&t.value){S.date=t.value;S.view='day';S.f.q='';$('#q').value='';schedule()}
 });
@@ -2562,6 +2629,14 @@ function startTimers(){
 const MARK='<img class="gate-logo {c}" src="icon-192.png" alt="" width="72" height="72">';
 function showGate(kind){
   const g=$('#gate');g.hidden=!kind;if(!kind)return;
+  if(kind==='setup'){
+    $('#gate-body').innerHTML=`${MARK.replace('{c}','')}<h2>접속 권한을 확인할 수 없어요</h2><p>인터넷 연결을 확인해 주세요. 계속되면 관리자에게 문의해 주세요.</p><div class="btns"><button class="btn pri" data-act="retry">다시 시도</button><button class="btn" data-act="logout">다른 계정으로 로그인</button></div>`;
+    return;
+  }
+  if(kind==='nostore'){
+    $('#gate-body').innerHTML=`${MARK.replace('{c}','')}<h2>첫 매장을 만들어 주세요</h2><p>업무·루틴·팀원은 매장마다 따로 관리돼요.</p><div class="btns"><button class="btn pri" data-act="newstore">매장 만들기</button></div>`;
+    return;
+  }
   if(kind==='denied'){
     $('#gate-body').innerHTML=`${MARK.replace('{c}','')}<h2>초대되지 않은 계정이에요</h2><p>관리자나 팀장에게 지금 로그인한 Google 이메일로 초대를 요청해 주세요.</p><div class="btns"><button class="btn pri" data-act="retry">다시 시도</button><button class="btn" data-act="logout">다른 계정으로 로그인</button></div>`;
     return;
@@ -2585,8 +2660,7 @@ async function boot(){
   if(!(db&&user&&me&&me.id)){showGate('signin');return}
   S.mode='db';DB=db;USER=user;S.me={id:me.id,name:me.name||'나'};
   try{S.canWrite=(await user.can('data.write'))!==false}catch(e){}
-  showGate(null);subscribeAll();startTimers();
-  if(USER.watchRole)USER.watchRole(onRole);
+  USER.watchRole(onRole);
   if(S.prefs.notifOS)ensureSW();
 }
 boot();

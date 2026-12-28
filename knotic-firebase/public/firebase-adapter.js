@@ -16,21 +16,14 @@
   const CODES = { 'not-found': 'invalid_argument', 'resource-exhausted': 'quota_exceeded' };
   const fix = e => { const err = new Error(e.message); err.code = CODES[e.code] || e.code; throw err; };
 
-  /* rlog는 items 안쪽만 병합해야 해서 점(.) 경로로 펼쳐 업데이트 */
-  function flat(path, d) {
-    if (!path.startsWith('rlog/') || !d.items || typeof d.items !== 'object') return d;
-    const out = {};
-    for (const [k, v] of Object.entries(d)) {
-      if (k === 'items') for (const [r, x] of Object.entries(v)) out['items.' + r] = x;
-      else out[k] = v;
-    }
-    return out;
-  }
   const wrapDoc = p => {
     const r = fs.doc(p);
     return {
+      get: () => r.get().catch(fix),
       set: d => r.set(d).catch(fix),
-      update: d => r.update(flat(p, d)).catch(fix),
+      merge: d => r.set(d, { merge: true }).catch(fix),
+      addTo: d => r.update(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, firebase.firestore.FieldValue.arrayUnion(v)]))).catch(fix),
+      update: d => r.update(d).catch(fix),
       delete: () => r.delete().catch(fix),
       onSnapshot: (a, b) => r.onSnapshot(a, b)
     };
@@ -59,30 +52,36 @@
     });
   }
 
-  /* 사용자/프로필 */
+  /* 사용자/프로필 — 프로필은 매장 안에만 저장해 다른 매장에 보이지 않게 합니다 */
   const cache = new Map();
   const fresh = (e, ttl) => e && Date.now() - e.t < ttl;
+  let base = '';
   const user = {
     async me() {
       let u = await authReady;
       if (!u) u = await loginScreen();
-      const name = u.displayName || (u.email || '').split('@')[0] || '나';
-      fs.doc('users/' + u.uid).set({ name, color: colorOf(u.uid) }, { merge: true }).catch(() => {});
-      return { id: u.uid, name };
+      return { id: u.uid, name: u.displayName || (u.email || '').split('@')[0] || '나' };
+    },
+    setStore(sid, me) {
+      base = 'stores/' + sid + '/';
+      cache.clear();
+      fs.doc(base + 'users/' + me.id).set({ name: me.name, color: colorOf(me.id) }, { merge: true }).catch(() => {});
     },
     async can() { return true; }, // 실제 권한은 firestore.rules가 결정해요
-    /* 내 권한이 바뀔 때마다 알려줌: 'admin' | 'leader' | 'member' | 'none'(초대 안 됨) | null(확인 못 함) */
+    /* 내 권한이 바뀔 때마다 알려줌: ('admin') | ('leader'|'member', 매장id) | ('none') 초대 안 됨 | (null) 확인 못 함 */
     watchRole(cb) {
       const email = ((auth.currentUser && auth.currentUser.email) || '').toLowerCase();
       if (!email) return cb(null);
+      const ref = fs.doc('invites/' + email);
+      const tell = d => d && d.storeId ? cb(d.role === 'leader' ? 'leader' : 'member', d.storeId) : cb('none');
       fs.doc('admins/' + email).get().then(a => a.exists, () => false).then(isAdmin => {
         if (isAdmin) return cb('admin');
-        fs.doc('invites/' + email).onSnapshot({ includeMetadataChanges: true }, s => {
-          if (s.exists) cb(s.data().role === 'leader' ? 'leader' : 'member');
+        ref.onSnapshot({ includeMetadataChanges: true }, s => {
+          if (s.exists) tell(s.data());
           else if (!s.metadata.fromCache) {
             /* 내 기기의 삭제 시도가 아니라 서버가 확정한 해제인지 다시 확인 */
             fs.waitForPendingWrites()
-              .then(() => fs.doc('invites/' + email).get({ source: 'server' }))
+              .then(() => ref.get({ source: 'server' }))
               .then(x => { if (!x.exists) cb('none'); }, () => {});
           }
         }, () => cb(null));
@@ -93,7 +92,7 @@
       await Promise.all(ids.map(async id => {
         let e = cache.get(id);
         if (!fresh(e, e && e.v ? 300000 : 30000)) {
-          try { const s = await fs.doc('users/' + id).get(); e = { v: s.exists ? s.data() : null, t: Date.now() }; cache.set(id, e); }
+          try { const s = await fs.doc(base + 'users/' + id).get(); e = { v: s.exists ? s.data() : null, t: Date.now() }; cache.set(id, e); }
           catch (_) { e = { v: null, t: Date.now() }; cache.set(id, e); }
         }
         if (e && e.v) out[id] = e.v;
@@ -103,7 +102,7 @@
     async search(q) {
       let e = cache.get('*all');
       if (!fresh(e, 30000)) {
-        const s = await fs.collection('users').get();
+        const s = await fs.collection(base + 'users').get();
         e = { v: s.docs.map(d => ({ id: d.id, name: d.data().name || '팀원', color: d.data().color || colorOf(d.id) })), t: Date.now() };
         cache.set('*all', e);
       }
