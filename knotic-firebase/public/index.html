@@ -269,9 +269,6 @@ input::placeholder,textarea::placeholder{color:var(--ink3);opacity:.95}
 .notice.od{background:var(--glass);flex-wrap:nowrap;gap:.25rem;padding:.2rem .4rem .2rem .65rem;white-space:nowrap;font-size:.88rem}
 .notice.od .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;margin-left:.15rem}
 .notice.od button.btn{min-height:2rem;padding:.2rem .5rem;font-size:.82rem}
-.odhide{display:flex;align-items:center;gap:.25rem;min-height:2rem;padding-left:.2rem;font-size:.75rem;color:var(--ink2);cursor:pointer}
-.odhide input{width:1rem;height:1rem;min-height:0;margin:0;padding:0;accent-color:var(--accent)}
-@media (max-width:379px){.notice.od>.ic,.odhide span{display:none}.notice.od button.btn{padding:.2rem .4rem}}
 
 /* ===== 빠른 추가 / 멘션 / 필터 ===== */
 .quickwrap{position:relative;margin-bottom:.9rem}
@@ -1255,10 +1252,10 @@ function paintHero(){
 function paintAlerts(){
   const el=$('#alerts');const od=overdueItems();
   if(S.ready&&S.view==='day'&&!S.f.q.trim()&&S.date===todayStr()&&od.length&&LS.get(odHideKey(),'')!==todayStr()){
-    el.innerHTML=`<div class="notice od">${ic('alert')}<span class="grow">밀린 업무 <b>${od.length}개</b></span><button class="btn" data-act="gooverdue">보기</button><button class="btn" data-act="alltoday" data-write aria-label="모두 오늘로 옮기기">오늘로</button><label class="odhide"><input type="checkbox" data-odhide><span>오늘 하루 </span>보지 않기</label></div>`;
+    el.innerHTML=`<div class="notice od">${ic('alert')}<span class="grow">밀린 업무 <b>${od.length}개</b></span><button class="btn" data-act="gooverdue">보기</button><button class="btn" data-act="odhide" title="오늘 하루 보지 않기" aria-label="무시 (오늘 하루 보지 않기)">무시</button></div>`;
   }else el.innerHTML='';
 }
-/* '오늘 하루 보지 않기'는 이 기기에만, 매장별로 기억해요 */
+/* '무시'(오늘 하루 보지 않기)는 이 기기에만, 매장별로 기억해요 */
 const odHideKey=()=>'worktodo.odHide.'+(S.storeId||'local');
 
 function paintFilters(){
@@ -2151,7 +2148,9 @@ function paintListbar(){
   const el=$('#listbar');
   const ok=S.ready&&S.tab==='home'&&S.view==='day'&&!S.f.q.trim()&&S.f.group==='cat'&&S.canWrite&&Object.keys(S.cats).length>0;
   if(!ok)S.editing=false;
-  el.hidden=!ok;document.body.classList.toggle('editing',S.editing);
+  const od=S.ready&&S.tab==='home'&&S.view==='overdue'&&!S.f.q.trim()&&S.canWrite&&overdueItems().length>0;
+  el.hidden=!ok&&!od;document.body.classList.toggle('editing',S.editing);
+  if(od){el.innerHTML=`<button class="btn sm pri" data-act="alltoday" data-write>${ic('undo')}모두 오늘로 옮기기</button>`;return}
   if(!ok)return;
   el.innerHTML=S.editing
     ?`<span class="info">손잡이를 잡고 위아래로 끌어 순서를 바꿔요. 업무를 끌면 ‘직접 정렬’로 바뀌어요.</span><button class="btn sm pri" data-act="edit">완료</button>`
@@ -2484,6 +2483,7 @@ const ACT={
   export(){closeMenu();exportCsv()},
   alltoday(){moveAllOverdue()},
   gooverdue(){goto('overdue')},
+  odhide(){LS.set(odHideKey(),todayStr());paintAlerts()},
   seedcats(){seedCats();toast('추천 카테고리를 만들었어요')},
   sample(){sampleData()},
   async wsname(){
@@ -2501,7 +2501,6 @@ document.addEventListener('click',e=>{
   fn(a,a.closest('.row'),e);
 });
 document.addEventListener('change',e=>{
-  if(e.target.dataset&&'odhide' in e.target.dataset){LS.set(odHideKey(),todayStr());paintAlerts();return}
   const t=e.target;
   if(t.id==='storesel'){LS.set('worktodo.store',t.value);location.reload();return}
   if(t.dataset&&t.dataset.store)dbUpd('store',S.storeId,{[t.dataset.store]:t.dataset.store==='overdueOnDone'?t.value==='1':t.value});
