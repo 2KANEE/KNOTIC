@@ -43,8 +43,9 @@
   --orb1:color-mix(in srgb,var(--accent) 24%,transparent);--orb2:rgba(140,160,240,.24);--orb3:rgba(246,196,166,.24);
   color-scheme:light;
 }
-:root[data-skin="soft"]{
-  --bg:#F1F2F4;--surface:#FFFFFF;--raise:#FFFFFF;
+:root[data-skin="soft"],:root[data-skin="auto"]:not([data-theme="dark"]){
+  --bg:#F1F2F4;
+  --rowbg:#FFFFFF;--row-shadow:0 1px 2px rgba(20,20,20,.04),0 8px 18px -14px rgba(20,20,20,.10);--surface:#FFFFFF;--raise:#FFFFFF;
   --hover:rgba(21,23,27,.05);--line:rgba(21,23,27,.08);--line2:rgba(21,23,27,.18);
   --ink:#15171B;--ink2:#6B6D75;--ink3:#9A9CA3;
   --glass:#FFFFFF;--glass-strong:#FFFFFF;--glass-bd:rgba(21,23,27,.07);
@@ -518,7 +519,6 @@ input[type=number]{background:var(--field);border:1px solid var(--line2);border-
 /* ===== v5: 카드형 목록 / 카테고리 섹션 / 순서 편집 / 하단 탭바 / 알림 / 드로어 ===== */
 :root{--rowbg:rgba(255,255,255,calc(.80*var(--gk)));--row-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 0 0 .5px rgba(30,55,58,.10),0 10px 22px -14px rgba(30,60,64,.32)}
 :root[data-skin="paper"]{--rowbg:rgba(255,252,242,calc(.82*var(--gk)));--row-shadow:inset 0 1px 0 rgba(255,255,250,.95),0 0 0 .5px rgba(70,55,30,.12),0 10px 22px -14px rgba(90,70,30,.32)}
-:root[data-skin="soft"]{--rowbg:#FFFFFF;--row-shadow:0 1px 2px rgba(20,20,20,.04),0 8px 18px -14px rgba(20,20,20,.10)}
 :root[data-skin="night"]{--rowbg:rgba(58,82,86,calc(.52*var(--gk)));--row-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 0 .5px rgba(0,0,0,.5),0 12px 24px -14px rgba(0,0,0,.6)}
 
 .list{display:grid;gap:.6rem;background:none;border:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0;overflow:visible;align-items:start;align-content:start;grid-auto-rows:min-content;grid-template-columns:1fr}
@@ -785,7 +785,7 @@ const PR={high:{n:'높음',w:3},mid:{n:'보통',w:2},low:{n:'낮음',w:1}};
 const normPrio=p=>PR[p]?p:(p==='urgent'?'high':'mid');
 const ACC={lagoon:['라군','#0E9488','#5EEAD4'],indigo:['인디고','#4F46E5','#A5B4FC'],moss:['이끼','#3F9142','#8FE39A'],plum:['자두','#B0299B','#F0A8E8'],ochre:['황토','#D97706','#FCD34D'],slate:['슬레이트','#4A6486','#A9CBF5']};
 const FONTS={plex:['고딕','IBM Plex Sans KR','"IBM Plex Sans KR","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif'],soft:['둥근','Gowun Dodum','"Gowun Dodum","IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif'],serif:['명조','Noto Serif KR','"Noto Serif KR","Nanum Myeongjo","AppleMyungjo",serif']};
-const SKINS={auto:['자동','linear-gradient(90deg,#EBEFEF 50%,#0F1012 50%)'],mist:['안개','#EBEFEF'],soft:['화이트','#FFFFFF'],paper:['종이','#EDE7D6'],night:['밤','#111A1B'],black:['블랙','#0F1012']};
+const SKINS={auto:['자동','linear-gradient(90deg,#FFFFFF 50%,#0F1012 50%) border-box'],mist:['안개','#EBEFEF'],soft:['화이트','#FFFFFF'],paper:['종이','#EDE7D6'],night:['밤','#111A1B'],black:['블랙','#0F1012']};
 const SCALES=[[.9,'작게'],[1,'보통'],[1.15,'크게'],[1.3,'아주 크게']];
 const CATCOL=['#5B8C85','#6B7FB8','#B0813F','#A5566B','#7A9457','#7B6BA6','#4C8FA8','#B5675A'];
 const KEYS=['tasks','routines','rlog','cats','members','people'];
