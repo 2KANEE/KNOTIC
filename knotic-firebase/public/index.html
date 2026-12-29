@@ -230,13 +230,12 @@ input::placeholder,textarea::placeholder{color:var(--ink3);opacity:.95}
 .avs .av+.av{margin-left:-.4rem}
 
 /* ===== 주간 스트립 ===== */
-.week{display:grid;grid-template-columns:repeat(7,1fr);gap:.25rem;margin:0 0 .8rem;padding:.3rem;border-radius:26px}
-.wd{display:flex;flex-direction:column;align-items:center;gap:0;padding:.3rem 0 .35rem;border-radius:20px;color:var(--ink2);min-width:0;min-height:3.3rem}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:.25rem;margin:0 0 .8rem;padding:.25rem;border-radius:14px}
+.wd{display:flex;flex-direction:column;align-items:center;gap:0;justify-content:center;padding:.3rem 0;border-radius:10px;color:var(--ink2);min-width:0;min-height:2.9rem}
 .wd:hover{background:var(--hover)}
 .wd .dw{font-size:.76rem;line-height:1.3}
 .wd .dn{font-size:1.08rem;font-weight:600;line-height:1.3;border-bottom:2px solid transparent}
 .wd.today .dn{border-bottom-color:currentColor}
-.wd .cnt{font-size:.72rem;min-height:1.1em;font-variant-numeric:tabular-nums;line-height:1.2}
 .wd.sel{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 80%,#fff),var(--accent));color:var(--on-accent);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 14px -6px color-mix(in srgb,var(--accent) 70%,transparent)}
 
 /* ===== 진행 현황 (컴팩트) ===== */
@@ -668,6 +667,10 @@ input,textarea,select{-webkit-user-select:text;user-select:text;-webkit-touch-ca
   .ttlbox .sub{font-size:.75rem;gap:0}
   .dnav .btn.is-today{display:none}
 }
+/* ===== 모서리: 카드 14px, 버튼·칸 10px ===== */
+.side,.top,.week,.hero,.list,.filters,.quick,.notice,.empty.box,.sheet,.pop,.mention,.row,.swwrap,.rowli,.nrow{border-radius:14px!important}
+.wd,.wk-a,.btn,.gadd,.ghp,.nav button,.ct,.seg,.seg button,input,select,textarea{border-radius:10px!important}
+.tabbar{border-radius:18px!important}.tabbar button{border-radius:14px!important}
 </style>
 </head>
 <body>
@@ -1203,8 +1206,7 @@ function paintWeek(){
   for(let d=W.start;d<=W.end;d=addDays(d,1)){
     const its=itemsOn(d).filter(it=>passes(it)&&!it.skipped);
     const left=its.filter(x=>!x.done).length;
-    const c=its.length?(left?`${left}`:'✓'):'';
-    cells+=`<button class="wd${d===S.date?' sel':''}${d===T?' today':''}${dow(d)===1?' wmon':''}" data-act="pickday" data-d="${d}" aria-label="${fmtLong(d)}${its.length?`, 남은 업무 ${left}개`:''}" aria-pressed="${d===S.date}"><span class="dw">${DOW[dow(d)]}</span><span class="dn">${parse(d).getDate()}</span><span class="cnt">${c}</span></button>`;
+    cells+=`<button class="wd${d===S.date?' sel':''}${d===T?' today':''}${dow(d)===1?' wmon':''}" data-act="pickday" data-d="${d}" aria-label="${fmtLong(d)}${its.length?`, 남은 업무 ${left}개`:''}" aria-pressed="${d===S.date}"><span class="dw">${DOW[dow(d)]}</span><span class="dn">${parse(d).getDate()}</span></button>`;
   }
   el.innerHTML=`<button class="wk-a" data-act="prevweek" aria-label="이전 주">${ic('chevL')}</button><div class="wkscroll" id="wkscroll">${cells}</div><button class="wk-a" data-act="nextweek" aria-label="다음 주">${ic('chevR')}</button>`;
   const sc=$('#wkscroll'),tgt=sc.querySelector(`.wd[data-d="${mon}"]`);
