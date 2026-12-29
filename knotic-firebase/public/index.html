@@ -169,7 +169,6 @@ input::placeholder,textarea::placeholder{color:var(--ink3);opacity:.95}
 .fbtn[aria-expanded=true]{background:var(--pill);box-shadow:var(--pill-shadow)}
 .fbtn .ic{width:1.15rem;height:1.15rem}
 .badge{position:absolute;top:-.15rem;right:-.15rem;min-width:1.05rem;height:1.05rem;padding:0 .28rem;border-radius:99px;background:var(--accent);color:var(--on-accent);font-size:.66rem;font-weight:700;display:grid;place-items:center;line-height:1}
-.ibtn.calbtn input[type=date]{position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;margin:0;padding:0;border:0;border-radius:50%;opacity:0;cursor:pointer;box-shadow:none;-webkit-appearance:none;appearance:none}
 
 @media (max-width:900px){
   .app{grid-template-columns:minmax(0,1fr);padding:0}
@@ -673,7 +672,7 @@ input,textarea,select{-webkit-user-select:text;user-select:text;-webkit-touch-ca
         <button class="ibtn" data-act="prev" aria-label="이전 날" id="b-prev"></button>
         <button class="btn sm" data-act="today">오늘</button>
         <button class="ibtn" data-act="next" aria-label="다음 날" id="b-next"></button>
-        <button class="ibtn calbtn" data-act="cal" aria-label="날짜 선택" id="b-cal"><input type="date" id="datepick" tabindex="-1" aria-hidden="true"></button>
+        <button class="ibtn calbtn" data-act="cal" aria-label="날짜 선택" id="b-cal"></button>
       </div>
       <button class="ibtn sbtn" id="sbtn" data-act="search" aria-label="검색 열기" aria-expanded="false" aria-controls="q"></button>
       <div class="search"><span id="i-search"></span><input id="q" type="search" placeholder="업무 검색" aria-label="업무 검색 (제목, 메모, 담당자, 카테고리)" autocomplete="off"><button class="fbtn" id="fbtn" data-act="filters" aria-label="필터 열기" aria-expanded="false" aria-controls="filters"><span class="badge" id="fbadge" hidden></span></button></div>
@@ -1126,7 +1125,6 @@ function paintTop(){
   else{t='전체 업무';s='등록된 모든 업무'}
   $('#ttl').textContent=t;$('#sub').textContent=s;paintSave();
   document.title=`${t} · Knotic`;
-  $('#datepick').value=S.date;
 }
 function paintNotice(){
   let h='';
@@ -2418,7 +2416,7 @@ const ACT={
   mnext(){S.monthView=addMonths(S.monthView||S.date,1);schedule()},
   mclose(){S.monthOpen=false;schedule()},
   mtoday(){S.monthView=todayStr();schedule()},
-  mpick(a){S.date=a.dataset.d;S.view='day';S.f.q='';$('#q').value='';S.monthOpen=false;S.weekNoScroll=true;S.weekBusy=false;schedule()},
+  mpick(a){S.date=a.dataset.d;S.view='day';S.f.q='';$('#q').value='';S.monthOpen=false;S.weekBusy=false;schedule()},
   new(a){
     if(a&&a.id==='b-detail'){
       const qa=$('#qa'),p=parseQuick(qa.value),pr={};
@@ -2495,7 +2493,6 @@ document.addEventListener('change',e=>{
   if(t.id==='storesel'){LS.set('worktodo.store',t.value);location.reload();return}
   if(t.dataset&&t.dataset.store)dbUpd('store',S.storeId,{[t.dataset.store]:t.dataset.store==='overdueOnDone'?t.value==='1':t.value});
   if(t.dataset&&t.dataset.f){S.f[t.dataset.f]=t.type==='checkbox'?t.checked:t.value;schedule()}
-  if(t.id==='datepick'&&t.value){S.date=t.value;S.view='day';S.f.q='';$('#q').value='';schedule()}
 });
 let qt;
 $('#q').addEventListener('input',e=>{clearTimeout(qt);qt=setTimeout(()=>{S.f.q=e.target.value;schedule()},140)});
