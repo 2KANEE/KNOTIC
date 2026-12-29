@@ -2,6 +2,15 @@
 <html lang="ko" data-skin="auto">
 <head>
 <meta charset="utf-8">
+<script>
+/* 로그인이 되는 주소와 브라우저로 먼저 옮겨요 */
+(function(){
+  /* 로그인 주소(firebaseapp.com)와 앱 주소가 다르면 아이폰 등에서 'missing initial state' 오류가 나요 */
+  if(location.hostname==='kontic-ae107.web.app'){location.replace('https://kontic-ae107.firebaseapp.com'+location.pathname+location.search+location.hash);return}
+  /* 카카오톡 안의 브라우저에서는 Google 로그인이 막혀서 기본 브라우저로 열어요 */
+  if(/KAKAOTALK/i.test(navigator.userAgent))location.href='kakaotalk://web/openExternal?url='+encodeURIComponent(location.href);
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Knotic · 팀 업무 체크리스트</title>
 <meta name="application-name" content="Knotic"><meta name="apple-mobile-web-app-title" content="Knotic"><meta name="description" content="업무를 단단히 묶어, 알아차리다.">
