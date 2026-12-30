@@ -73,7 +73,7 @@
   --bg:#0E1617;--surface:#182223;--raise:#1E2A2C;
   --hover:rgba(255,255,255,.07);--line:rgba(255,255,255,.10);--line2:rgba(255,255,255,.28);
   --ink:#DCE5E4;--ink2:#B0BFBE;--ink3:#8FA1A1;--accent:var(--acc-d);--on-accent:#0D1617;
-  --p-high:#FF9478;--p-mid:#FFCB61;--p-low:#5FD9AE;--ok:#7CC49E;--warn:#E5B862;--bad:#F0958C;
+  --p-high:#FF9478;--p-mid:#FFCB61;--p-low:#5FD9AE;--ok:#7CC49E;--warn:#E5B862;--bad:#F0958C;--on-bad:#1A0E0D;
   --glass:linear-gradient(155deg,rgba(74,102,106,calc(.42*var(--gk))),rgba(30,46,49,calc(.40*var(--gk))));
   --glass-strong:linear-gradient(155deg,rgba(46,66,70,calc(.93*var(--gks))),rgba(28,41,44,calc(.90*var(--gks))));
   --glass-bd:rgba(255,255,255,.14);
@@ -88,7 +88,7 @@
 :root[data-skin="black"],:root[data-skin="auto"][data-theme="dark"]{
   --bg:#0F1012;--surface:#1B1C20;--raise:#26282E;--hover:rgba(255,255,255,.06);--line:rgba(255,255,255,.09);--line2:rgba(255,255,255,.24);
   --ink:#F2F3F5;--ink2:#B9BBC2;--ink3:#8D9099;--accent:var(--acc-d);--on-accent:#0D1114;
-  --p-high:#FF8A73;--p-mid:#FFC65C;--p-low:#55D3A8;--ok:#7CC49E;--warn:#EDBB60;--bad:#FF968D;
+  --p-high:#FF8A73;--p-mid:#FFC65C;--p-low:#55D3A8;--ok:#7CC49E;--warn:#EDBB60;--bad:#FF968D;--on-bad:#1A0E0D;
   --glass:#1B1C20;--glass-strong:#202227;--glass-bd:rgba(255,255,255,.08);--glass-shadow:0 1px 2px rgba(0,0,0,.4);
   --pill:#26282E;--pill-shadow:inset 0 0 0 1px rgba(255,255,255,.08);--field:#24262C;--scrim:rgba(0,0,0,.62);
   --rowbg:#1B1C20;--row-shadow:0 1px 2px rgba(0,0,0,.4);--blur:0px;--orb1:transparent;--orb2:transparent;--orb3:transparent;
@@ -98,7 +98,7 @@
   :root[data-skin="auto"]:not([data-theme="light"]){
   --bg:#0F1012;--surface:#1B1C20;--raise:#26282E;--hover:rgba(255,255,255,.06);--line:rgba(255,255,255,.09);--line2:rgba(255,255,255,.24);
   --ink:#F2F3F5;--ink2:#B9BBC2;--ink3:#8D9099;--accent:var(--acc-d);--on-accent:#0D1114;
-  --p-high:#FF8A73;--p-mid:#FFC65C;--p-low:#55D3A8;--ok:#7CC49E;--warn:#EDBB60;--bad:#FF968D;
+  --p-high:#FF8A73;--p-mid:#FFC65C;--p-low:#55D3A8;--ok:#7CC49E;--warn:#EDBB60;--bad:#FF968D;--on-bad:#1A0E0D;
   --glass:#1B1C20;--glass-strong:#202227;--glass-bd:rgba(255,255,255,.08);--glass-shadow:0 1px 2px rgba(0,0,0,.4);
   --pill:#26282E;--pill-shadow:inset 0 0 0 1px rgba(255,255,255,.08);--field:#24262C;--scrim:rgba(0,0,0,.62);
   --rowbg:#1B1C20;--row-shadow:0 1px 2px rgba(0,0,0,.4);--blur:0px;--orb1:transparent;--orb2:transparent;--orb3:transparent;
@@ -333,19 +333,14 @@ input::placeholder,textarea::placeholder{color:var(--ink3);opacity:.95}
 .morebtn{width:100%;justify-content:center;margin:.2rem 0}
 .morebtn span{margin-left:.2rem}
 .rowli{list-style:none}
-.swwrap{position:relative;overflow:hidden;border-radius:26px}
-.swwrap .row{position:relative;z-index:1;transition:transform .38s cubic-bezier(.22,1.14,.36,1);touch-action:pan-y}
-.swwrap.swopen .row{transform:translateX(-5.4rem)}
-.swdel{position:absolute;top:50%;right:.5rem;width:4.7rem;height:2.6rem;border-radius:999px;display:flex;align-items:center;justify-content:center;gap:.3rem;color:#fff;font-size:.74rem;font-weight:600;z-index:0;
-  background:linear-gradient(155deg,rgba(255,255,255,.34),rgba(255,255,255,0) 55%),linear-gradient(155deg,color-mix(in srgb,var(--bad) 92%,#fff 8%),color-mix(in srgb,var(--bad) 80%,#000 6%));
-  border:1px solid rgba(255,255,255,.4);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 -1px 0 rgba(0,0,0,.14),0 10px 20px -9px rgba(176,65,58,.55);
-  -webkit-backdrop-filter:blur(14px) saturate(1.7);backdrop-filter:blur(14px) saturate(1.7);
-  opacity:0;transform:translateY(-50%) scale(.5);
-  transition:opacity .28s ease,transform .38s cubic-bezier(.22,1.14,.36,1);
-}
-.swwrap.swopen .swdel{opacity:1;transform:translateY(-50%) scale(1)}
-.swdel .ic{width:1.1rem;height:1.1rem;flex:none}
+/* 밀어서 삭제: 그림자 없는 단색 면이 손가락을 따라 늘어나요 (움직임은 setupSwipe) */
+.swwrap{position:relative;overflow:hidden;border-radius:14px}
+@media (max-width:900px){.swwrap{overflow:visible}}
+.swwrap .row{position:relative;z-index:1;touch-action:pan-y}
+.swwrap.swmove .row{box-shadow:none;border-color:var(--line)}
+.swdel{position:absolute;top:0;bottom:0;right:0;width:0;visibility:hidden;overflow:hidden;white-space:nowrap;padding:0;border:0;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:var(--bad);color:var(--on-bad,#fff);font-size:.8rem;font-weight:700}
+.swdel .ic{width:1.4rem;height:1.4rem;flex:none;transition:transform .18s cubic-bezier(.3,2,.4,1)}
+.swwrap.swgone{overflow:hidden;pointer-events:none}
 
 @media (min-width:700px){.abtn .lbl{display:inline}}
 .divl{padding:.4rem 1rem;font-size:.82rem;color:var(--ink3);background:rgba(120,140,140,.10);border-bottom:1px solid var(--line);cursor:default;list-style:none}
@@ -2456,12 +2451,9 @@ const ACT={
   gtoggle(a){const k=a.dataset.v;S.collapsed.has(k)?S.collapsed.delete(k):S.collapsed.add(k);LS.set('worktodo.collapsed',[...S.collapsed]);schedule()},
   rowmore(a){const k=a.dataset.id;S.rowOpen.has(k)?S.rowOpen.delete(k):S.rowOpen.add(k);schedule()},
   swdel:async a=>{
-    const id=a.dataset.id,k=a.dataset.k,col=k==='r'?'routines':'tasks';
-    const obj=clone(S[col][id]);if(!obj)return;
-    a.closest('.swwrap').classList.remove('swopen');
-    if(!await askConfirm({title:k==='r'?'루틴 삭제':'업무 삭제',msg:k==='r'?'이 루틴을 삭제할까요? 이미 기록된 완료 내역은 목록에서 사라져요.':'이 업무를 삭제할까요?',ok:'삭제',danger:true}))return;
-    dbDel(col,id);
-    toast((k==='r'?'루틴을':'업무를')+' 삭제했어요',()=>dbSet(col,id,obj));
+    const id=a.dataset.id,k=a.dataset.k;
+    if(S.swipeClose)S.swipeClose();
+    await removeItem(k,id,true);
   },
   gadd(a){openTaskModal(null,{cat:a.dataset.v})},
   prevweek(){S.date=addDays(S.date,-7);schedule()},
@@ -2607,18 +2599,69 @@ function setupWeek(){
   w.addEventListener('touchstart',()=>{clearTimeout(tm);S.weekBusy=true},{passive:true});
   w.addEventListener('touchend',end,{passive:true});w.addEventListener('touchcancel',end,{passive:true});
 }
+/* ask=true 면 확인창을 띄워요. 루틴은 반복 전체가 지워지므로 항상 확인해요. */
+async function removeItem(k,id,ask){
+  const col=k==='r'?'routines':'tasks';
+  const obj=clone(S[col][id]);if(!obj)return false;
+  if((ask||k==='r')&&!await askConfirm({title:k==='r'?'루틴 삭제':'업무 삭제',msg:k==='r'?'이 루틴을 삭제할까요? 이미 기록된 완료 내역은 목록에서 사라져요.':'이 업무를 삭제할까요?',ok:'삭제',danger:true}))return false;
+  dbDel(col,id);
+  toast((k==='r'?'루틴을':'업무를')+' 삭제했어요',()=>dbSet(col,id,obj));
+  return true;
+}
 function setupSwipe(){
-  const MAX=86;let cur=null,delEl=null,startX=0,startY=0,axis=null,dx=0;
-  const closeAll=except=>$$('.swwrap.swopen').forEach(el=>{if(el!==except)el.classList.remove('swopen')});
+  /* OPEN: 열린 폭, GAP: 카드와 삭제 면 사이, K·C: 스프링 세기(탄성 '중'), FULL: 끝까지 밀기 기준 */
+  const OPEN=92,GAP=8,K=380,C=26,FULL=.55;
+  let cur=null,startX=0,startY=0,base=0,axis=null,hist=[];
+  const calm=matchMedia('(prefers-reduced-motion:reduce)');
+  function draw(li){
+    const row=li.querySelector('.row'),del=li.querySelector('.swdel'),x=li._x||0;
+    row.style.transform=x?`translateX(${x}px)`:'';
+    li.classList.toggle('swmove',!!x);
+    const w=Math.max(0,-x-GAP),p=Math.min(1,w/(OPEN-GAP));
+    del.style.width=w+'px';del.style.visibility=w<2?'hidden':'visible';
+    del.querySelector('.ic').style.transform=`scale(${(.6+.4*p)*(li._armed?1.25:1)})`;
+    const label=del.querySelector('span');
+    label.textContent=li._armed?'놓으면 삭제':'삭제';label.style.opacity=Math.max(0,(p-.6)/.4);
+  }
+  /* 놓는 순간의 속도를 이어받아 목표 위치로 살짝 튕기며 가요 */
+  function spring(li,to,v=0){
+    cancelAnimationFrame(li._raf);
+    if(calm.matches){li._x=to;draw(li);return}
+    let last=performance.now();
+    const step=now=>{
+      let dt=Math.min(.04,(now-last)/1000);last=now;
+      while(dt>0){const h=Math.min(dt,.004);v+=(-K*(li._x-to)-C*v)*h;li._x+=v*h;dt-=h}
+      if(Math.abs(li._x-to)<.4&&Math.abs(v)<8){li._x=to;draw(li);return}
+      draw(li);li._raf=requestAnimationFrame(step);
+    };
+    li._raf=requestAnimationFrame(step);
+  }
+  const closeAll=except=>$$('.swwrap.swopen').forEach(el=>{if(el!==except){el.classList.remove('swopen');spring(el,0)}});
+  S.swipeClose=()=>closeAll(null);
+  /* 끝까지 밀어 놓으면: 밖으로 날아가고, 자리가 접힌 뒤 삭제 (실행 취소 가능) */
+  function fling(li,v){
+    const del=li.querySelector('.swdel'),id=del.dataset.id,k=del.dataset.k;
+    if(k==='r'){li._armed=false;spring(li,0,v);removeItem(k,id,true);return}
+    li.classList.add('swgone');li.classList.remove('swopen');
+    spring(li,-li.offsetWidth-GAP,v);
+    setTimeout(()=>{
+      li.style.height=li.offsetHeight+'px';li.offsetHeight;
+      li.style.transition='height .26s cubic-bezier(.3,.7,.3,1),margin .26s,opacity .2s';
+      li.style.height='0px';li.style.marginBottom='-.6rem';li.style.opacity='0';
+      setTimeout(async()=>{
+        if(!await removeItem(k,id,false))schedule();
+      },260);
+    },calm.matches?0:170);
+  }
   document.addEventListener('touchstart',e=>{
     const row=e.target.closest('.swwrap .row');
-    if(!row||S.editing){return}
+    if(!row||S.editing||e.touches.length>1)return;
     if(e.target.closest('.chk,.acts'))return;
-    closeAll(row.closest('.swwrap'));
-    cur=row;delEl=row.closest('.swwrap').querySelector('.swdel');
-    startX=e.touches[0].clientX;startY=e.touches[0].clientY;axis=null;dx=0;
-    row.style.transition='none';
-    if(delEl)delEl.style.transition='none';
+    cur=row.closest('.swwrap');closeAll(cur);
+    cancelAnimationFrame(cur._raf);
+    base=cur._x||0;axis=null;
+    startX=e.touches[0].clientX;startY=e.touches[0].clientY;
+    hist=[[startX,e.timeStamp]];
   },{passive:true});
   document.addEventListener('touchmove',e=>{
     if(!cur)return;
@@ -2626,22 +2669,21 @@ function setupSwipe(){
     if(axis===null)axis=Math.abs(ddx)>Math.abs(ddy)+3?'x':(Math.abs(ddy)>3?'y':null);
     if(axis!=='x')return;
     if(e.cancelable)e.preventDefault();
-    const base=cur.closest('.swwrap').classList.contains('swopen')?-MAX:0;
-    const raw=base+ddx;
-    dx=raw<-MAX?-MAX-(-MAX-raw)*.32:Math.min(0,raw);
-    cur.style.transform=`translateX(${dx}px)`;
-    if(delEl){
-      const prog=Math.min(1,Math.abs(dx)/MAX);
-      delEl.style.opacity=prog;
-      delEl.style.transform=`translateY(-50%) scale(${(.5+.5*prog).toFixed(3)})`;
-    }
+    hist.push([t.clientX,e.timeStamp]);while(hist.length>2&&e.timeStamp-hist[0][1]>90)hist.shift();
+    let x=base+ddx;if(x>0)x*=.18;
+    cur._x=x;cur._armed=-x>cur.offsetWidth*FULL;draw(cur);
   },{passive:false});
-  const finish=()=>{
+  const finish=e=>{
     if(!cur)return;
-    cur.style.transition='';cur.style.transform='';
-    if(delEl){delEl.style.transition='';delEl.style.opacity='';delEl.style.transform=''}
-    cur.closest('.swwrap').classList.toggle('swopen',dx<-MAX/2);
-    cur=null;delEl=null;axis=null;
+    const li=cur,a=hist[0],b=hist[hist.length-1];cur=null;
+    if(!li.isConnected)return;
+    const v=b[1]>a[1]&&e.timeStamp-b[1]<80?(b[0]-a[0])/(b[1]-a[1])*1000:0;
+    if(axis!=='x'){spring(li,li.classList.contains('swopen')?-OPEN:0);return}
+    if(e.type==='touchend'&&li._armed){fling(li,v);return}
+    li._armed=false;
+    const open=e.type==='touchend'&&(v<-350||(v<350&&li._x<-OPEN/2));
+    li.classList.toggle('swopen',open);
+    spring(li,open?-OPEN:0,v);
   };
   document.addEventListener('touchend',finish);
   document.addEventListener('touchcancel',finish);
