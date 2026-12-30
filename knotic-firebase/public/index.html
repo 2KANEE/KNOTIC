@@ -12,7 +12,7 @@
 })();
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Knotic · 팀 업무 체크리스트</title>
+<title>노틱</title>
 <meta name="application-name" content="Knotic"><meta name="apple-mobile-web-app-title" content="Knotic"><meta name="description" content="업무를 단단히 묶어, 알아차리다.">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png"><link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1126,7 +1126,6 @@ function paintTop(){
   else if(S.view==='upcoming'){t='예정·마감';s='앞으로 시작하거나 마감이 다가오는 업무'}
   else{t='전체 업무';s='등록된 모든 업무'}
   $('#ttl').textContent=t;$('#sub').textContent=s;paintSave();
-  document.title=`${t} · Knotic`;
 }
 function paintNotice(){
   let h='';
